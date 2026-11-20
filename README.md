@@ -1,4 +1,4 @@
-# Ikigai Saga
+# Ancient Heroes
 
 A 3D anime-style adventure game that runs in the browser. Pick a hero, explore an open island of tall grass, forests and coasts, fight monsters, hatch pets and take on the Coral Titan world boss.
 
@@ -20,7 +20,11 @@ Then visit http://localhost:8000.
 
 ## Female or male
 
-Choose Female or Male when you pick your hero, or switch any time in the Wardrobe. Female heroes use the built-in VRoid model. Male heroes use the game's own designs until a male VRoid model is added at `assets/v/hero-male.vrm`; the game picks it up automatically.
+Choose Female or Male when you pick your hero, or switch any time in the Wardrobe. Both are VRoid models made in VRoid Studio, so they share one look: the female hero is `assets/v/hero.vrm` and the male hero, Kiri, is `assets/v/hero-male.vrm`. Each class recolours their hair and clothes. If the male file is missing, everyone uses the female model and the Female/Male buttons are hidden.
+
+## Hair and clothes colours
+
+In the Wardrobe, pick a hair colour, a top colour and a bottoms colour. The striped swatch goes back to the default: class colours, and the top follows your outfit. Your choice is saved in your browser and other players see it.
 
 ## Your own VRoid hero
 

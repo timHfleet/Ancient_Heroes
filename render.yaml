@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ikigai-saga
+    name: ancient-heroes
     runtime: static
     buildCommand: ""
     staticPublishPath: .
