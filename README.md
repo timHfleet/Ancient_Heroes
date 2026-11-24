@@ -44,6 +44,10 @@ In the Wardrobe, pick a hair colour, a top colour and a bottoms colour. The stri
 
 Make a character in VRoid Studio (free), choose **Export → Export as VRM**, then in the game open **Wardrobe → Load .vrm file**. Your model replaces the built-in hero, keeps your class weapon, and is animated by the game. It is saved in your browser on that device.
 
+## Quests
+
+A guided chain of 14 quests (top left) walks new players through the game in order: leave the harbor, first hunt, buy an upgrade, use a skill, equip gear, hatch a pet, then Whisper Woods, the Coral Titan, Ember Ridge and Starfall Coast. Each pays gold or pearls. **Go** walks you to the quest spot (and turns on Auto hunt for hunting quests); the minimap shows a gold star, or an arrow when the spot is off the map. After the chain, a repeatable monster hunt pays more as you level.
+
 ## Controls
 
 WASD, the arrow keys, or the on-screen joystick to move. Click where you want to go. Drag to turn the camera, mouse wheel to zoom. The skill wheel holds the basic attack, three skills (keys 1, 2, 3 or Space), auto hunt, and a dodge. Enter to chat. A line starting with `/recruit` is tagged as a recruit message.

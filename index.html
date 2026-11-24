@@ -170,6 +170,22 @@ canvas#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 @media (max-width:640px){.world{height:min(68vh,560px)}.mini{width:86px;height:86px}.online{top:104px}.me{min-width:168px}.boss{bottom:auto;top:96px;width:60%}.zone{top:auto;bottom:150px;font-size:16px}.loading .mark{font-size:34px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* quest tracker */
+.quest{left:12px;top:112px;width:232px;pointer-events:auto;background:linear-gradient(180deg,rgba(46,30,72,.9),rgba(22,14,38,.86));border:1px solid #E8C56A;border-radius:12px;padding:8px 10px 9px;color:#FFF3D6;font:600 12px/1.35 Outfit,Nunito,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.quest .qStep{font:800 10px Outfit,Nunito,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#E8C56A}
+.quest b{display:block;font:800 15px Outfit,Nunito,sans-serif;color:#FFE7A6;margin:1px 0 2px}
+.quest p{margin:0 0 6px;color:#F1E6CF}
+.quest .qProg{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.quest .qbar{flex:1;height:7px;border-radius:99px;background:rgba(10,8,18,.6);overflow:hidden}
+.quest .qbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#FFE08A,#F0B429);transition:width .3s}
+.quest .qProg span{font:800 11px Outfit,Nunito,sans-serif;color:#FFE7A6;min-width:44px;text-align:right}
+.quest .qFoot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:#E7D3A4}
+.quest button{font:800 12px Outfit,Nunito,sans-serif;color:#3A2412;background:linear-gradient(180deg,#FFE9A8,#F0C14A);border:1px solid #A56B12;border-radius:999px;padding:3px 11px;cursor:pointer}
+.quest button:hover{filter:brightness(1.08)}
+.quest.pop{animation:qpop .5s ease}
+@keyframes qpop{0%{transform:scale(1)}35%{transform:scale(1.06);box-shadow:0 0 22px rgba(255,214,90,.75)}100%{transform:scale(1)}}
+@media (max-width:640px){.quest{top:auto;bottom:182px;left:8px;width:200px;font-size:11px;padding:6px 8px}.quest p{display:none}}
 </style>
 <style id="mmo">
 /* Compact translucent mobile-MMO frame. The world stays visible through every panel. */
@@ -279,6 +295,9 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-of
       <div class="bar xp" hidden><i id="xpBar" style="width:0%"></i></div>
     </div>
     <div class="hud petRow" id="petRow"></div>
+    <div class="hud quest" id="quest" hidden aria-live="polite"><div class="qStep" id="qStep">Quest</div><b id="qT"></b><p id="qD"></p>
+      <div class="qProg" id="qProg"><div class="qbar"><i id="qBar"></i></div><span id="qNum"></span></div>
+      <div class="qFoot"><span id="qRw"></span><button type="button" id="qGo" title="Walk there">Go ▸</button></div></div>
     <div class="hud topmid">
       <div class="fight" id="fightBar" hidden>
         <button type="button" id="exitFight">Exit</button>
@@ -427,12 +446,41 @@ function zoneAt(x,y){const d=dist(x,y);for(let i=0;i<ZONES.length;i++)if(d<ZONES
 const BLOCK=new Uint8Array(N*N);
 const tileAt=(x,y)=>(x<0||y<0||x>=N||y>=N)?0:T[(y|0)*N+(x|0)];
 const walk=(x,y)=>{if(x<0||y<0||x>=N||y>=N)return false;const k=tileAt(x,y);if(k<=1||BLOCK[(y|0)*N+(x|0)])return false;const p=PROP[(y|0)*N+(x|0)];return !(p===2||p===3||p===4||p===1||p===6);};
+/* ===== pathfinding: A* over the tile grid, so clicking somewhere, chasing a monster or auto hunt walks around houses, trees and rocks ===== */
+/* a straight line is clear when every sample along it (and a little to each side) is walkable */
+function losClear(x0,y0,x1,y1){const d=Math.hypot(x1-x0,y1-y0),n=Math.ceil(d/.25);for(let i=1;i<=n;i++){const f=i/n,x=x0+(x1-x0)*f,y=y0+(y1-y0)*f;
+  if(!walk(x,y)||!walk(x+.2,y)||!walk(x-.2,y)||!walk(x,y+.2)||!walk(x,y-.2))return false;}return true;}
+const tileOk=(x,y)=>x>=0&&y>=0&&x<N&&y<N&&walk(x+.5,y+.5);
+function findPath(sx,sy,tx,ty,maxExpand){maxExpand=maxExpand||9000;const s0=(sy|0)*N+(sx|0);let gx=tx|0,gy=ty|0;
+  if(!tileOk(gx,gy)){let b=-1,bd=1e9;for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++)if(tileOk(gx+dx,gy+dy)&&dx*dx+dy*dy<bd){bd=dx*dx+dy*dy;b=(gy+dy)*N+gx+dx;}
+    if(b<0)return null;gx=b%N;gy=(b/N)|0;}
+  const goal=gy*N+gx;if(goal===s0)return[{x:tx,y:ty}];
+  const g=new Float32Array(N*N).fill(1e9),came=new Int32Array(N*N).fill(-1),closed=new Uint8Array(N*N),heap=[],hf=[];
+  const h=i=>{const dx=Math.abs(i%N-gx),dy=Math.abs(((i/N)|0)-gy);return Math.max(dx,dy)+.414*Math.min(dx,dy);};
+  const push=(i,f)=>{heap.push(i);hf.push(f);let c=heap.length-1;while(c>0){const p=(c-1)>>1;if(hf[p]<=hf[c])break;[heap[p],heap[c]]=[heap[c],heap[p]];[hf[p],hf[c]]=[hf[c],hf[p]];c=p;}};
+  const pop=()=>{const top=heap[0],li=heap.pop(),lf=hf.pop();if(heap.length){heap[0]=li;hf[0]=lf;let c=0;for(;;){const l=2*c+1,r=l+1;let m=c;if(l<heap.length&&hf[l]<hf[m])m=l;if(r<heap.length&&hf[r]<hf[m])m=r;if(m===c)break;[heap[m],heap[c]]=[heap[c],heap[m]];[hf[m],hf[c]]=[hf[c],hf[m]];c=m;}}return top;};
+  g[s0]=0;push(s0,h(s0));let n=0;
+  while(heap.length&&n++<maxExpand){const c=pop();if(c===goal)break;if(closed[c])continue;closed[c]=1;const cx=c%N,cy=(c/N)|0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const x=cx+dx,y=cy+dy;if(!tileOk(x,y))continue;
+      if(dx&&dy&&(!tileOk(cx+dx,cy)||!tileOk(cx,cy+dy)))continue; /* no cutting corners */
+      const ni=y*N+x,ng=g[c]+(dx&&dy?1.414:1);if(ng<g[ni]){g[ni]=ng;came[ni]=c;push(ni,ng+h(ni));}}}
+  if(came[goal]<0)return null;const pts=[];for(let c=goal;c!==s0&&c>=0;c=came[c])pts.push({x:c%N+.5,y:((c/N)|0)+.5});pts.reverse();
+  if(walk(tx,ty))pts[pts.length-1]={x:tx,y:ty};return pts;}
+/* steering: walk straight when the way is clear, otherwise follow the path, skipping corners that are already in view */
+let nav=null;
+function navTo(gx,gy){if(losClear(me.x,me.y,gx,gy)){nav=null;return{x:gx,y:gy,last:true};}
+  const same=nav&&Math.hypot(nav.gx-gx,nav.gy-gy)<=1.2;
+  if(!same||t>nav.until){const path=findPath(me.x,me.y,gx,gy);if(!path){nav=null;return null;}nav={gx,gy,path,until:t+.8,bumps:same?nav.bumps:0};}
+  while(nav.path.length>1&&(Math.hypot(nav.path[0].x-me.x,nav.path[0].y-me.y)<.35||losClear(me.x,me.y,nav.path[1].x,nav.path[1].y)))nav.path.shift();
+  const p=nav.path[0];return{x:p.x,y:p.y,last:nav.path.length===1};}
+/* bumped into something while following a route: look for a new one, and give up if it keeps failing */
+function navBump(){if(!nav)return;nav.until=0;nav.bumps=(nav.bumps||0)+1;if(nav.bumps>45){me.dest=null;nav=null;}}
 const TCOL=["#3B7F8D","#5EB7C8","#E8D2A4","#9DBF6C","#7DA455","#C4A07A","#A8C878"];
 const TCOL2=["#327080","#4EA8BA","#F0DCB8","#8FB25E","#6E9448","#B09068","#96B86C"];
 
 /* ===================== save ===================== */
 const KEY="mambo-isles-online-v1";
-function fresh(){return{cls:null,lv:1,xp:0,gold:0,gems:20,up:{atk:0,hp:0,crit:0,spd:0,bag:0},pets:{puff:1},team:["puff"],outfit:"plain",look:{},gear:{weapon:{id:"start-w",slot:"weapon",r:"common",lv:1,plus:0},armor:{id:"start-a",slot:"armor",r:"common",lv:1,plus:0}},bag:[],x:CX+.5,y:CY+2.5,hunt:false,bossCycle:-1,bossDmg:0,bossPaid:-1,kills:0};}
+function fresh(){return{q:{i:0,c:0},cls:null,lv:1,xp:0,gold:0,gems:20,up:{atk:0,hp:0,crit:0,spd:0,bag:0},pets:{puff:1},team:["puff"],outfit:"plain",look:{},gear:{weapon:{id:"start-w",slot:"weapon",r:"common",lv:1,plus:0},armor:{id:"start-a",slot:"armor",r:"common",lv:1,plus:0}},bag:[],x:CX+.5,y:CY+2.5,hunt:false,bossCycle:-1,bossDmg:0,bossPaid:-1,kills:0};}
 let S=fresh();try{const raw=localStorage.getItem(KEY);if(raw)S={...fresh(),...JSON.parse(raw)};}catch(e){}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
 
@@ -529,8 +577,8 @@ function dmgText(x,y,up,txt,col,big,heal){const ox=(Math.random()-.5)*.7,oy=(Mat
   if(heal)for(let i=0;i<6;i++)fx.push({kind:"plus",x:x+(Math.random()-.5)*.8,y:y+(Math.random()-.5)*.4,up:.8+Math.random()*.6,life:.7+Math.random()*.3});}
 /* a hit knocks the monster back away from where the blow came from */
 function hit(m,d,crit,sx,sy){m.hp-=d;m.hit=.22;m.aggro=true;if(sx==null){sx=me.x;sy=me.y;}const kd=Math.hypot(m.x-sx,m.y-sy)||1,kb=(crit?3.4:1.9)*(m.hp<=0?1.6:1);m.kx=(m.x-sx)/kd*kb;m.ky=(m.y-sy)/kd*kb;burst(m.x,m.y,.55,crit?28:14,"#FFF8E4","#FFE08A",2.8,2.2,.45);impact(!!crit);dmgText(m.x,m.y,1.25,fmt(d),crit?"#FF8A1E":"#FFE14A",!!crit);if(m.hp<=0&&!m.dead)kill(m);}
-function hitBoss(d,crit){if(!bossAlive())return;if(S.bossCycle!==boss.cycle){S.bossCycle=boss.cycle;S.bossDmg=0;}S.bossDmg+=d;if(boss3)boss3.userData.hit=.18;dmgText(BOSS.tx,BOSS.ty,3.6,fmt(d),crit?"#FFE14D":"#fff",crit);pushHero();}
-function kill(m){m.dead=1.2;const g=4*Math.pow(1.17,m.lv-1)*stats().gold,xp=8*Math.pow(1.16,m.lv-1);S.gold+=g;gainXp(xp);S.kills++;
+function hitBoss(d,crit){if(!bossAlive())return;if(S.bossCycle!==boss.cycle){S.bossCycle=boss.cycle;S.bossDmg=0;}S.bossDmg+=d;qEvent("boss");if(boss3)boss3.userData.hit=.18;dmgText(BOSS.tx,BOSS.ty,3.6,fmt(d),crit?"#FFE14D":"#fff",crit);pushHero();}
+function kill(m){m.dead=1.2;const g=4*Math.pow(1.17,m.lv-1)*stats().gold,xp=8*Math.pow(1.16,m.lv-1);S.gold+=g;gainXp(xp);S.kills++;qEvent("kill",zoneAt(m.x,m.y));
   /* sometimes a weapon or armor drops; farther zones drop better */
   {const z=zoneAt(m.x,m.y);if(Math.random()<.07+z*.012)gainItem(newItem(Math.random()<.5?"weapon":"armor",rollRarity(z*.15),m.lv),m.x,m.y);}dmgText(m.x,m.y,1.6,"+"+fmt(g),"#FFB838",false);
   if(Math.random()<.03){S.gems+=1;dmgText(m.x,m.y,2.1,"+1 pearl","#A98BFF",false);}if(me.target===m)me.target=null;}
@@ -1834,12 +1882,63 @@ const mini=$("#mini"),mctx=mini.getContext("2d"),mapImg=document.createElement("
 function drawMini(){const s=mini.width,k=s/44;mctx.fillStyle="#3AA7E0";mctx.fillRect(0,0,s,s);mctx.imageSmoothingEnabled=false;
   mctx.drawImage(mapImg,me.x-22,me.y-22,44,44,0,0,s,s);
   const dot=(x,y,c,r)=>{mctx.fillStyle=c;mctx.beginPath();mctx.arc((x-me.x+22)*k,(y-me.y+22)*k,r,0,Math.PI*2);mctx.fill();};
-  if(bossAlive())dot(BOSS.tx,BOSS.ty,"#FF5C8A",7);mobs.forEach(m=>{if(!m.dead)dot(m.x,m.y,"#FF8A5C",2.5);});peers.forEach(p=>{const lp=lerpPeer(p);dot(lp.x,lp.y,"#fff",5);});dot(CX,CY,"#FFE14D",5);
+  if(bossAlive())dot(BOSS.tx,BOSS.ty,"#FF5C8A",7);mobs.forEach(m=>{if(!m.dead)dot(m.x,m.y,"#FF8A5C",2.5);});peers.forEach(p=>{const lp=lerpPeer(p);dot(lp.x,lp.y,"#fff",5);});dot(CX,CY,"#FFE14D",5);drawQuestMarker(s,k);
   mctx.strokeStyle="#FFE08A";mctx.lineWidth=3;dot(me.x,me.y,"#7AD7FF",6);mctx.beginPath();mctx.arc(s/2,s/2,6,0,Math.PI*2);mctx.stroke();
   /* arrow toward the boss when it is off the map */
   if(bossAlive()&&Math.hypot(BOSS.tx-me.x,BOSS.ty-me.y)>21){const a=Math.atan2(BOSS.ty-me.y,BOSS.tx-me.x);mctx.fillStyle="#FF5C8A";mctx.save();mctx.translate(s/2+Math.cos(a)*s*.42,s/2+Math.sin(a)*s*.42);mctx.rotate(a);mctx.beginPath();mctx.moveTo(8,0);mctx.lineTo(-6,-6);mctx.lineTo(-6,6);mctx.fill();mctx.restore();}}
 /* smooth other players between presence updates */
 const smooth={};function lerpPeer(p){const pr=p.presence,s=smooth[p.peer]||(smooth[p.peer]={x:+pr.x,y:+pr.y});s.x+=(+pr.x-s.x)*.2;s.y+=(+pr.y-s.y)*.2;return s;}
+
+/* ===================== quests: a guided chain that introduces each part of the game, then a repeatable hunt ===================== */
+/* a reachable spot inside zone z, searched from the side the player is on (south first for the meadow) */
+const _zp={};
+function zonePoint(z){if(_zp[z])return _zp[z];const r0=z?ZONES[z-1].r:0,r1=Math.min(ZONES[z].r,62),base=Math.PI/2;
+  for(const rr of [r0+Math.min(4,(r1-r0)/2),r0+(r1-r0)*.5,r0+2])for(let k=0;k<72;k++){const a=base+(k%2?1:-1)*Math.ceil(k/2)*Math.PI/36,x=CX+.5+Math.cos(a)*rr,y=CY+.5+Math.sin(a)*rr;
+    if(walk(x,y)&&zoneAt(x,y)===z&&findPath(CX+.5,CY+2.5,x,y,30000))return(_zp[z]={x,y});}
+  return null;}
+/* auto hunt in the harbor walks to the closest edge of the meadow (toward the current quest if it has a place) */
+function huntExit(){const q=curQuest(),at=q.at&&q.at();if(at&&zoneAt(at.x,at.y)>0)return{x:at.x,y:at.y};return zonePoint(1);}
+const QUESTS=[
+  {t:"Leave the harbor",d:"Walk south into Bloom Meadow. Tap Go, or click the ground to walk.",at:()=>zonePoint(1),done:()=>zoneAt(me.x,me.y)>=1,rw:{gold:20}},
+  {t:"First hunt",d:"Defeat 5 monsters. Tap a monster to fight it, or turn on Auto hunt.",ev:"kill",z:1,n:5,at:()=>zonePoint(1),rw:{gold:40,xp:.5}},
+  {t:"Train",d:"Open Train below the map and buy any upgrade with your gold.",done:()=>Object.values(S.up).some(v=>v>0),rw:{gems:5}},
+  {t:"Show your power",d:()=>`Use ${cls().skill}: press 1 or Space, or tap the big skill orb.`,ev:"skill",n:1,at:()=>zonePoint(1),rw:{gold:30}},
+  {t:"Getting stronger",d:"Reach level 5. Keep hunting in Bloom Meadow.",done:()=>S.lv>=5,at:()=>zonePoint(1),rw:{gold:80,gems:5}},
+  {t:"Gear up",d:"Monsters sometimes drop weapons and armor. Equip one in the Gear tab.",ev:"equip",n:1,at:()=>zonePoint(1),rw:{gold:120}},
+  {t:"A loyal friend",d:"Hatch a pet in the Pets tab for 20 pearls. Pets fight beside you.",ev:"hatch",n:1,rw:{gems:10}},
+  {t:"Into the woods",d:"Enter Whisper Woods (monsters level 6–14).",at:()=>zonePoint(2),done:()=>zoneAt(me.x,me.y)>=2,rw:{gold:150}},
+  {t:"Woods patrol",d:"Defeat 25 monsters in Whisper Woods or beyond.",ev:"kill",z:2,n:25,at:()=>zonePoint(2),rw:{gold:300,gems:10}},
+  {t:"Titan hunter",d:"Strike the Coral Titan, the world boss north of the harbor.",ev:"boss",n:1,at:()=>({x:BOSS.tx,y:BOSS.ty+3}),rw:{gems:15}},
+  {t:"Seasoned hero",d:"Reach level 14.",done:()=>S.lv>=14,at:()=>zonePoint(2),rw:{gold:700,gems:10}},
+  {t:"Fire and ash",d:"Enter Ember Ridge (monsters level 14–24).",at:()=>zonePoint(3),done:()=>zoneAt(me.x,me.y)>=3,rw:{gold:900}},
+  {t:"Ridge champion",d:"Defeat 40 monsters in Ember Ridge or beyond.",ev:"kill",z:3,n:40,at:()=>zonePoint(3),rw:{gems:20}},
+  {t:"To the stars",d:"Reach Starfall Coast, the far shore (level 24+).",at:()=>zonePoint(4),done:()=>zoneAt(me.x,me.y)>=4,rw:{gems:25}}];
+/* after the chain: a repeatable hunt whose reward grows with your level */
+function curQuest(){if(!S.q)S.q={i:0,c:0};if(S.q.i<QUESTS.length)return QUESTS[S.q.i];
+  return{t:"Monster hunt #"+(S.q.i-QUESTS.length+1),d:"Defeat 50 monsters anywhere outside the harbor.",ev:"kill",z:1,n:50,rep:true,rw:{gold:Math.round(220*Math.pow(1.17,S.lv-1)),gems:5,xp:1}};}
+function qEvent(kind,arg){const q=curQuest();if(q.ev!==kind)return;if(q.z!=null&&!(arg>=q.z))return;S.q.c=(S.q.c||0)+1;renderQuest();}
+function rewardText(rw){const a=[];if(rw.gold)a.push(fmt(rw.gold)+" gold");if(rw.gems)a.push(rw.gems+" pearls");if(rw.xp)a.push("bonus XP");return a.join(", ");}
+function questTick(){if(!S.cls||me.dead>0)return;const q=curQuest(),ok=q.done?q.done():(S.q.c||0)>=q.n;if(!ok)return;
+  const rw=q.rw;if(rw.gold)S.gold+=rw.gold;if(rw.gems)S.gems+=rw.gems;if(rw.xp)gainXp(xpNeed(S.lv)*rw.xp);
+  toast(`Quest complete: ${q.t}! +${rewardText(rw)}`);burst(me.x,me.y,.8,34,"#FFE08A","#FFFFFF",2.6,3.2,1.1);impact(false);
+  S.q.i++;S.q.c=0;save();renderQuest(true);}
+let lastQuestKey="";
+function renderQuest(fresh){const box=$("#quest");if(!box)return;if(!S.cls){box.hidden=true;return;}box.hidden=false;const q=curQuest();
+  const desc=typeof q.d==="function"?q.d():q.d,prog=q.done?null:Math.min(q.n,S.q.c||0),at=q.at&&q.at();
+  const key=S.q.i+"|"+prog;if(key===lastQuestKey&&!fresh)return;lastQuestKey=key;
+  $("#qStep").textContent=q.rep?"Repeatable":`Quest ${S.q.i+1} of ${QUESTS.length}`;$("#qT").textContent=q.t;$("#qD").textContent=desc;
+  $("#qProg").hidden=prog==null;if(prog!=null){$("#qBar").style.width=(100*prog/q.n)+"%";$("#qNum").textContent=`${prog} / ${q.n}`;}
+  $("#qRw").textContent="Reward: "+rewardText(q.rw);$("#qGo").hidden=!at;
+  if(fresh){box.classList.remove("pop");void box.offsetWidth;box.classList.add("pop");}}
+function questGo(){const q=curQuest(),at=q.at&&q.at();if(!at||me.dead>0)return;me.target=null;nav=null;me.dest={x:at.x,y:at.y};
+  if(q.ev==="kill"&&!S.hunt){S.hunt=true;renderHud();toast("Auto hunt on: you'll fight when you arrive");}}
+/* minimap: a gold marker on the quest spot, or an arrow at the edge when it's off the map */
+function drawQuestMarker(s,k){const q=curQuest(),at=q.at&&q.at();if(!at)return;const dx=at.x-me.x,dy=at.y-me.y,pulse=1+.25*Math.sin(t*5);
+  mctx.save();if(Math.hypot(dx,dy)<20){mctx.translate((dx+22)*k,(dy+22)*k);mctx.fillStyle="#FFD54A";mctx.strokeStyle="#5A3A08";mctx.lineWidth=2;
+    mctx.beginPath();for(let i=0;i<10;i++){const r=(i%2?3.5:8)*pulse,a=-Math.PI/2+i*Math.PI/5;mctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);}mctx.closePath();mctx.fill();mctx.stroke();}
+  else{const a=Math.atan2(dy,dx);mctx.translate(s/2+Math.cos(a)*s*.42,s/2+Math.sin(a)*s*.42);mctx.rotate(a);mctx.fillStyle="#FFD54A";mctx.strokeStyle="#5A3A08";mctx.lineWidth=2;
+    mctx.beginPath();mctx.moveTo(10*pulse,0);mctx.lineTo(-7,-8);mctx.lineTo(-3,0);mctx.lineTo(-7,8);mctx.closePath();mctx.fill();mctx.stroke();}
+  mctx.restore();}
 
 /* ===================== update loop ===================== */
 let last=performance.now(),uiT=0,saveT=0,spawnT=0,presT=0,lastPres="";
@@ -1853,18 +1952,20 @@ function step(now){let dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now;if(h
       else{
       /* movement */
       vx=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0)+(joy.x||0);vy=(keys.ArrowDown||keys.s?1:0)-(keys.ArrowUp||keys.w?1:0)+(joy.y||0);
-      if(vx||vy){me.dest=null;me.target=null;const cs=Math.cos(camYaw),sn=Math.sin(camYaw),ix=vx,iy=vy;vx=cs*ix+sn*iy;vy=-sn*ix+cs*iy;}
+      if(vx||vy){me.dest=null;me.target=null;nav=null;const cs=Math.cos(camYaw),sn=Math.sin(camYaw),ix=vx,iy=vy;vx=cs*ix+sn*iy;vy=-sn*ix+cs*iy;}
       let arrive=1;
-      if(!vx&&!vy&&me.target&&!me.target.dead){const d=Math.hypot(me.target.x-me.x,me.target.y-me.y);if(d>s.range){vx=me.target.x-me.x;vy=me.target.y-me.y;arrive=Math.min(1,Math.max(.35,(d-s.range)/.6));}}
-      else if(!vx&&!vy&&me.dest){const d=Math.hypot(me.dest.x-me.x,me.dest.y-me.y);if(d<.15)me.dest=null;else{vx=me.dest.x-me.x;vy=me.dest.y-me.y;arrive=Math.min(1,Math.max(.25,d/.8));}
+      if(!vx&&!vy&&me.target&&!me.target.dead){const d=Math.hypot(me.target.x-me.x,me.target.y-me.y);if(d>s.range){const p=navTo(me.target.x,me.target.y);if(!p)me.target=null;else{vx=p.x-me.x;vy=p.y-me.y;arrive=p.last?Math.min(1,Math.max(.35,(d-s.range)/.6)):1;}}}
+      else if(!vx&&!vy&&me.dest){const d=Math.hypot(me.dest.x-me.x,me.dest.y-me.y);if(d<.15){me.dest=null;nav=null;}else{const p=navTo(me.dest.x,me.dest.y);if(!p){me.dest=null;toast("Can't get there from here");}else{vx=p.x-me.x;vy=p.y-me.y;arrive=p.last?Math.min(1,Math.max(.25,d/.8)):1;}}
         if(me.dest&&me.dest.boss&&Math.hypot(BOSS.tx-me.x,BOSS.ty-me.y)<s.range+1.8)me.dest=null;}
       /* momentum: speed up and slow down over a fraction of a second, and ease in when arriving */
       const L=Math.hypot(vx,vy);me.moving=L>0;const tvx=L?vx/L*4.2*arrive:0,tvy=L?vy/L*4.2*arrive:0,ar=1-Math.exp(-dt*(L?9:13));
       me.vx=(me.vx||0)+(tvx-(me.vx||0))*ar;me.vy=(me.vy||0)+(tvy-(me.vy||0))*ar;if(Math.hypot(me.vx,me.vy)<.03)me.vx=me.vy=0;
-      if(me.vx||me.vy){const nx=me.x+me.vx*dt,ny=me.y+me.vy*dt;if(walk(nx,me.y))me.x=nx;else{me.vx=0;if(me.dest)me.dest=null;}if(walk(me.x,ny))me.y=ny;else{me.vy=0;if(me.dest)me.dest=null;}}
+      if(me.vx||me.vy){const nx=me.x+me.vx*dt,ny=me.y+me.vy*dt;if(walk(nx,me.y))me.x=nx;else{me.vx=0;navBump();}if(walk(me.x,ny))me.y=ny;else{me.vy=0;navBump();}}
       if(L){if(Math.abs(vx)>.05)me.dir=vx<0?-1:1;me.face=Math.atan2(vx,vy);me.walkT+=dt;}}
       /* auto hunt picks the nearest monster */
       if(S.hunt&&!me.target&&!me.dest&&!(vx||vy)&&zoneAt(me.x,me.y)>0){let best=null,bd=18;mobs.forEach(m=>{if(m.dead)return;const d=Math.hypot(m.x-me.x,m.y-me.y);if(d<bd){bd=d;best=m;}});if(best)me.target=best;}
+      /* auto hunt in the harbor: head out to the nearest hunting ground instead of standing still */
+      else if(S.hunt&&!me.target&&!me.dest&&!(vx||vy)&&!me.sk&&zoneAt(me.x,me.y)===0){const p=huntExit();if(p)me.dest=p;}
       /* always fight back against a monster that is attacking you */
       if(!me.target&&!(vx||vy)){let best=null,bd=s.range+1;mobs.forEach(m=>{if(m.dead||!m.aggro)return;const d=Math.hypot(m.x-me.x,m.y-me.y);if(d<bd){bd=d;best=m;}});if(best)me.target=best;}
       /* attacks */
@@ -1902,7 +2003,7 @@ function step(now){let dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now;if(h
       /* slow regen out of combat, fast in the harbor */
       if(!mobs.some(m=>m.aggro&&!m.dead))me.hp=Math.min(s.maxHp,me.hp+s.maxHp*(zoneAt(me.x,me.y)===0?.2:.02)*dt);
       if(S.autoSkill&&skillCd<=0&&(me.target||nearBoss()))useSkill();}
-    skillCd=Math.max(0,skillCd-dt);skill2Cd=Math.max(0,skill2Cd-dt);skill3Cd=Math.max(0,skill3Cd-dt);dodgeCd=Math.max(0,dodgeCd-dt);shake=Math.max(0,shake-dt);
+    if(skillCd>(me.pc1||0)+.5||skill2Cd>(me.pc2||0)+.5||skill3Cd>(me.pc3||0)+.5)qEvent("skill");skillCd=Math.max(0,skillCd-dt);skill2Cd=Math.max(0,skill2Cd-dt);skill3Cd=Math.max(0,skill3Cd-dt);me.pc1=skillCd;me.pc2=skill2Cd;me.pc3=skill3Cd;dodgeCd=Math.max(0,dodgeCd-dt);shake=Math.max(0,shake-dt);
     /* boss reward when your team beats it */
     if(db&&boss.cycle>0&&S.bossCycle===boss.cycle&&S.bossDmg>0&&bossHp()<=0&&S.bossPaid!==boss.cycle){S.bossPaid=boss.cycle;S.gems+=15;gainXp(xpNeed(S.lv)*.6);toast("World boss defeated! +15 pearls");bossLoot();}
     if(!db&&bossHp()<=0&&boss.spawnAt<Date.now()){if(S.bossPaid!==boss.cycle){S.bossPaid=boss.cycle;S.gems+=15;toast("World boss defeated! +15 pearls");bossLoot();}boss={cycle:boss.cycle+1,max:Math.round(boss.max*1.35),spawnAt:Date.now()+90000};S.bossCycle=boss.cycle;S.bossDmg=0;}
@@ -1919,7 +2020,7 @@ function step(now){let dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now;if(h
 let tab="train",toastT=0;
 function toast(m){const e=$("#toast");e.textContent=m;e.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>e.hidden=true,2600);}
 const sessionT0=Date.now();
-function renderHud(){if(!S.cls)return;const s=stats();$("#meName").textContent=nameOf(myId,"Hero");$("#meLv").textContent=String(S.lv);const cp=$("#meCp");if(cp)cp.textContent="CP "+fmt(power());
+function renderHud(){if(!S.cls)return;questTick();renderQuest();const s=stats();$("#meName").textContent=nameOf(myId,"Hero");$("#meLv").textContent=String(S.lv);const cp=$("#meCp");if(cp)cp.textContent="CP "+fmt(power());
   const face=$("#meFace");if(face&&ready3d){const k=S.cls+"|"+S.outfit+"|"+gender()+"|"+lookKeyOf(lookOf())+"|"+!!VSHOT[S.cls+(gender()==="m"?"_m":"")];if(face.dataset.k!==k){face.dataset.k=k;try{face.src=shot(S.cls,S.outfit);}catch(e){}}}
   $("#hpBar").style.width=Math.max(0,me.hp/s.maxHp*100)+"%";const mpEl=$("#mpBar");if(mpEl)mpEl.style.width=Math.max(0,(1-skillCd/SKILL_CD)*100)+"%";const xpEl=$("#xpBar");if(xpEl)xpEl.style.width=(S.xp/xpNeed(S.lv)*100)+"%";
   const bs=[];if(zoneAt(me.x,me.y)===0)bs.push("#7AD7FF");if(S.hunt)bs.push("#FFD56A");if(skillCd<=0)bs.push("#E39BFF");if(me.hp<s.maxHp)bs.push("#5FDD6E");const buff=$("#buffs");if(buff)buff.innerHTML=bs.map(c=>`<i style="background:${c}"></i>`).join("");
@@ -1961,11 +2062,11 @@ function renderCamp(){const c=$("#campBody");document.querySelectorAll("#tabs bu
 $("#campBody").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
   if(b.dataset.up){const u=UPG.find(x=>x.k===b.dataset.up),cost=upCost(u);if(S.gold<cost||(u.max&&S.up[u.k]>=u.max))return;S.gold-=cost;S.up[u.k]++;if(u.k==="hp")me.hp+=stats().maxHp*.1;renderCamp();save();}
   else if(b.id==="autoSkill"){S.autoSkill=!S.autoSkill;renderCamp();save();}
-  else if(b.id==="hatch"){if(S.gems<20)return;S.gems-=20;const roll=Math.random()*100;let acc=0,r="common";for(const k of ["legend","epic","rare","common"]){acc+=RAR[k].w;if(roll<acc){r=k;break;}}
+  else if(b.id==="hatch"){if(S.gems<20)return;S.gems-=20;qEvent("hatch");const roll=Math.random()*100;let acc=0,r="common";for(const k of ["legend","epic","rare","common"]){acc+=RAR[k].w;if(roll<acc){r=k;break;}}
     const pool=PETS.filter(p=>p.r===r),p=pool[Math.floor(Math.random()*pool.length)],had=S.pets[p.id]||0;S.pets[p.id]=had+1;if(!had&&S.team.length<3)S.team.push(p.id);
     toast(had?`${p.name} copy! Now level ${S.pets[p.id]}`:`You hatched ${p.name} (${RAR[r].label})!`);renderCamp();save();}
   else if(b.dataset.pet){const id=b.dataset.pet;if(!S.pets[id])return;if(S.team.includes(id))S.team=S.team.filter(x=>x!==id);else if(S.team.length<3)S.team.push(id);else{toast("Your team is full. Remove a pet first.");return;}renderCamp();save();}
-  else if(b.dataset.eq){const i=(S.bag||[]).findIndex(x=>x.id===b.dataset.eq);if(i<0)return;const it=S.bag[i],old=gearOf(it.slot);S.gear=S.gear||{};S.gear[it.slot]=it;S.bag.splice(i,1);if(old)S.bag.push(old);
+  else if(b.dataset.eq){const i=(S.bag||[]).findIndex(x=>x.id===b.dataset.eq);if(i<0)return;const it=S.bag[i],old=gearOf(it.slot);S.gear=S.gear||{};S.gear[it.slot]=it;S.bag.splice(i,1);if(old)S.bag.push(old);qEvent("equip");
     me.hp=Math.min(me.hp,stats().maxHp);toast(`Equipped ${itemName(it)}`);renderCamp();save();pushHero(true);}
   else if(b.dataset.sell){const i=(S.bag||[]).findIndex(x=>x.id===b.dataset.sell);if(i<0)return;const g=sellValue(S.bag[i]);S.gold+=g;S.bag.splice(i,1);toast(`Sold for ${fmt(g)} gold`);renderCamp();save();}
   else if(b.id==="sellCommon"){let g=0;S.bag=(S.bag||[]).filter(x=>{if(x.r==="common"){g+=sellValue(x);return false;}return true;});S.gold+=g;toast(`Sold Common items for ${fmt(g)} gold`);renderCamp();save();}
@@ -2026,7 +2127,8 @@ $("#waveBtn").addEventListener("click",()=>{addLog("You","Hello!");bubbles.me={t
 (function(){const el=$("#joy"),knob=$("#joyKnob");if(!el||!knob)return;let id=null;const move=e=>{const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let dx=e.clientX-cx,dy=e.clientY-cy,max=r.width*.34,L=Math.hypot(dx,dy)||1,k=Math.min(1,L/max);dx=dx/L*k;dy=dy/L*k;joy.x=dx;joy.y=dy;knob.style.transform=`translate(${dx*max}px,${dy*max}px)`;};
   const end=()=>{id=null;joy.x=joy.y=0;knob.style.transform="";};el.addEventListener("pointerdown",e=>{id=e.pointerId;try{el.setPointerCapture(e.pointerId);}catch(err){}move(e);e.preventDefault();});
   el.addEventListener("pointermove",e=>{if(e.pointerId===id)move(e);});el.addEventListener("pointerup",end);el.addEventListener("pointercancel",end);})();
-$("#huntBtn").addEventListener("click",()=>{S.hunt=!S.hunt;toast(S.hunt?"Auto hunt on: your hero finds monsters nearby":"Auto hunt off");save();renderHud();});
+$("#qGo").addEventListener("click",questGo);
+$("#huntBtn").addEventListener("click",()=>{S.hunt=!S.hunt;toast(S.hunt?(zoneAt(me.x,me.y)===0?"Auto hunt on: heading out to the hunting grounds":"Auto hunt on: your hero finds monsters nearby"):"Auto hunt off");save();renderHud();});
 $("#homeBtn").addEventListener("click",()=>{if(me.dead>0)return;me.target=null;me.dest=null;me.x=CX+.5;me.y=CY+2.5;cam.x=me.x;cam.y=me.y;mobs=[];toast("Back at Heroes' Harbor");});
 $("#chatForm").addEventListener("submit",e=>{e.preventDefault();const inp=$("#chatIn"),text=inp.value.trim().slice(0,120);if(!text)return;inp.value="";inp.blur();
   if(room&&room.connected()){room.emit("chat",{text,uid:myId||null}).catch(()=>{addLog("You",text);bubbles.me={text,until:performance.now()+5000};});}
