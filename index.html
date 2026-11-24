@@ -1225,10 +1225,43 @@ async function attachVrm(c){if(!c)return;c.body.visible=false;if(c.vrm||c.vrmLoa
   /* if a player's own .vrm fails, fall back to the built-in VRoid hero */
   try{v=await parseVrm(buf);}catch(e){c.vrmLoading=false;if(rec){toast("Couldn't load your VRoid hero: "+e.message);c.skipRec=true;attachVrm(c);}return;}
   c.vrmLoading=false;if(!c.root.parent||c.vrm)return;if(!rec)styleVrm(v,c.cls,c.look);attachVrmTo(c,v,!rec);}
+/* ===== personas: every job and townsperson is a different person on the shared VRoid model ===== */
+/* h: height, head: head size, build: shoulder width, skin: multiply tint, eye: iris hue/saturation,
+   hairLen: stretch (>1) or crop (<1) hair below the ears, hairVol: hair volume, stoop: posture, face: resting expression */
+const PERSONA={
+  knight:{h:1.02,head:1,build:1.09,skin:"#F6D6C4",eye:[.6,.75],hairLen:1.35,hairVol:1,face:{happy:.3}},
+  ember:{h:.99,head:1,build:1.02,skin:"#D8A27E",eye:[.09,.85],hairLen:.22,hairVol:1.06,face:{relaxed:.45}},
+  assassin:{h:1.05,head:.97,build:.9,skin:"#FFF0EA",eye:[.78,.7],hairLen:.4,hairVol:.94,face:{angry:.18,relaxed:.25}},
+  wizard:{h:.93,head:1.07,build:.94,skin:"#FFE8DC",eye:[.53,.65],hairLen:1.75,hairVol:1.14,face:{surprised:.12,happy:.25}},
+  tide:{h:.97,head:1,build:.95,skin:"#FBDCCC",eye:[.13,.85],hairLen:1.5,hairVol:1.05,face:{relaxed:.55,happy:.25}},
+  elder:{h:.9,head:.99,build:.97,skin:"#E8C2A4",eye:[.72,.3],hairLen:1.25,hairVol:1.06,stoop:.16,face:{relaxed:.7}},
+  coach:{h:1.05,head:.97,build:1.14,skin:"#C78A62",eye:[.03,.6],hairLen:.18,hairVol:1.03,face:{happy:.6}},
+  pip:{h:.88,head:1.1,build:.94,skin:"#FFE6D8",eye:[.92,.6],hairLen:.5,hairVol:1.24,face:{happy:.75,surprised:.1}},
+  tailor:{h:1,head:1,build:.98,skin:"#F2D0BC",eye:[.47,.6],hairLen:1.1,hairVol:1.1,face:{happy:.35}},
+  smith:{h:1.04,head:.98,build:1.16,skin:"#D9A07C",eye:[.08,.55],hairLen:.6,hairVol:1,face:{angry:.15,happy:.2}}};
+/* reshape the hair mesh in its bind pose: longer or cropped below the ears, fuller or sleeker */
+function shapeHair(v,len,vol){if((len||1)===1&&(vol||1)===1)return;v.scene.traverse(o=>{if(!o.isMesh||!o.geometry)return;const mats=[].concat(o.material||[]);
+  if(!mats.some(m=>m&&/(^|_)Hair_\d/.test(m.name||"")))return;const g=o.geometry,pos=g.attributes.position;if(!pos||g.userData.shaped)return;g.userData.shaped=true;
+  g.computeBoundingBox();const bb=g.boundingBox,top=bb.max.y,ear=top-.17,cx=(bb.min.x+bb.max.x)/2,cz=(bb.min.z+bb.max.z)/2;
+  for(let i=0;i<pos.count;i++){let x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+    const below=Math.max(0,ear-y),f=Math.min(1,(top-y)/.12);
+    if(below>0)y=ear-below*len;
+    x=cx+(x-cx)*(1+(vol-1)*f);z=cz+(z-cz)*(1+(vol-1)*f);pos.setXYZ(i,x,y,z);}
+  pos.needsUpdate=true;g.computeBoundingSphere();});}
+function applyPersona(c,v,holder){const P=c.persona;if(!P||c.realMale)return;const H=v.humanoid;
+  holder.scale.multiplyScalar(P.h||1);
+  const chest=H.getRawBoneNode("upperChest")||H.getRawBoneNode("chest"),head=H.getRawBoneNode("head"),b=P.build||1;
+  if(chest&&b!==1){chest.scale.setScalar(b);for(const n of ["leftUpperArm","rightUpperArm","neck"]){const x=H.getRawBoneNode(n);if(x)x.scale.setScalar(1/b);}}
+  if(head&&(P.head||1)!==1)head.scale.setScalar(P.head);
+  vrmMats(v).forEach(m=>{const n=m.name||"";
+    if(P.skin&&/_SKIN/.test(n)){if(m.color)m.color.set(P.skin);if(m.shadeColorFactor)m.shadeColorFactor.multiply(new THREE.Color(P.skin));}
+    if(P.eye&&/EyeIris/.test(n)&&m.map&&m.map.image)m.map=hueTex(m.map,P.eye[0],P.eye[1],0,(m.map.uuid||n)+":iris:"+P.eye.join(","),1);});
+  shapeHair(v,P.hairLen||1,P.hairVol||1);}
+const personaFor=k=>PERSONA[k]||null;
 function attachVrmTo(c,v,styled){
   v.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(v.scene),h=box.max.y-box.min.y,k=h>.2?1.88/h:1;
   /* the broader build only fakes a male hero on the shared model; a real male model (Kiri) keeps its own shape */
-  const holder=new THREE.Group(),male=c.g==="m"&&!c.realMale;holder.scale.set(k*(male?1.1:.95),k*(male?1.05:1.02),k*(male?1.08:.96));holder.add(v.scene);v.scene.traverse(o=>{if(!o.isMesh)return;o.castShadow=true;o.frustumCulled=false;const mats=[].concat(o.material||[]);mats.forEach(m=>{if(!m)return;if(m.outlineWidthMode!=null)m.outlineWidthMode="none";if(m.outlineWidthFactor!=null)m.outlineWidthFactor=0;});});
+  const holder=new THREE.Group(),male=c.g==="m"&&!c.realMale;holder.scale.set(k*(male?1.1:.95),k*(male?1.05:1.02),k*(male?1.08:.96));holder.add(v.scene);applyPersona(c,v,holder);v.scene.traverse(o=>{if(!o.isMesh)return;o.castShadow=true;o.frustumCulled=false;const mats=[].concat(o.material||[]);mats.forEach(m=>{if(!m)return;if(m.outlineWidthMode!=null)m.outlineWidthMode="none";if(m.outlineWidthFactor!=null)m.outlineWidthFactor=0;});});
   const hand=v.humanoid.getRawBoneNode("rightHand");
   /* grip: build the fist's frame from the hand itself (fingers and thumb in the rest pose) so the weapon sits in the closed hand on any VRoid model:
      weapon +y comes out of the thumb side (blade, staff head, bow limbs), weapon +x runs along the fingers */
@@ -1343,7 +1376,8 @@ function animVrm(c,dt){c.st+=dt;c.t+=dt;const s=c.st,T=c.t,st=c.cur,v=c.vrm,Hm=v
     P.leftUpperLeg=[.03,0,.04-.04*shift];P.rightUpperLeg=[-.05,0,-.04-.04*shift];
     P.leftLowerLeg=[.08+.1*Math.max(0,shift),0,0];P.rightLowerLeg=[.08+.1*Math.max(0,-shift),0,0];
     P.leftFoot=[-.08*Math.max(0,-shift),0,0];P.rightFoot=[-.08*Math.max(0,shift),0,0];
-    P.neck=[.02,hy*.45,0];P.head=[.05*Math.sin(T*.6),hy*.7,.04*Math.sin(T*.31)];swayX=.02*shift;}
+    P.neck=[.02,hy*.45,0];P.head=[.05*Math.sin(T*.6),hy*.7,.04*Math.sin(T*.31)];swayX=.02*shift;
+    if(c.persona&&c.persona.stoop){const k2=c.persona.stoop;P.spine[0]+=k2;P.chest[0]+=k2*.6;P.neck[0]-=k2*.5;P.head[0]-=k2*.6;}}
   /* relaxed curled fingers (bone lookups are cached per character) */
   const bn=c.bn||(c.bn={}),node=b=>bn[b]!==undefined?bn[b]:(bn[b]=Hm.getNormalizedBoneNode(b)||null);
   const curl=st==="attack-melee-right"||st==="holding-both-shoot"||(st&&st.indexOf("sk-")===0)?.9:.45;
@@ -1357,7 +1391,7 @@ function animVrm(c,dt){c.st+=dt;c.t+=dt;const s=c.st,T=c.t,st=c.cur,v=c.vrm,Hm=v
   c.bobS=lerp(c.bobS||0,bob,k);c.swayS=lerp(c.swayS||0,swayX,k);Hd.position.set(c.swayS,c.bobS,0);
   if(c.capeG){c.capeG.rotation.y=-Math.PI/2;c.capeG.rotation.x=.14+(st==="sprint"?.62:0)+Math.sin(T*(st==="sprint"?6.5:1.35))*(st==="sprint"?.12:.035);}
   swayCloth(c.capeSegs,T,st==="sprint"?1:0,dt);swayCloth(c.skirtSegs,T,st==="sprint"?.45:0,dt);
-  c.blinkT-=dt;if(c.blinkT<-.12)c.blinkT=2+Math.random()*3;ex("blink",mood==="n"&&c.blinkT<0?1:0);ex("angry",mood==="f"?.55:0);ex("happy",mood==="n"?.2:0);
+  c.blinkT-=dt;if(c.blinkT<-.12)c.blinkT=2+Math.random()*3;ex("blink",mood==="n"&&c.blinkT<0?1:0);{const pf=(c.persona&&c.persona.face)||{happy:.2};for(const e of ["happy","relaxed","angry","surprised","sad"])ex(e,mood==="f"?(e==="angry"?.55:0):(pf[e]||0));}
   v.update(dt);}
 function swayCloth(segs,T,run,dt){if(!segs)return;segs.forEach((seg,i)=>{const target=.06+i*.11+Math.sin(T*(1.6+run*4)+i*.7)*.05*(1+i*.35)+run*(.42+i*.22);const v=seg.userData.cv||0,a=(target-seg.rotation.x)*9-v*3.4;seg.userData.cv=v+a*dt;seg.rotation.x+=seg.userData.cv*dt;});}
 function play(c,name){if(c.cur!==name){c.cur=name;c.st=0;}}
@@ -1786,7 +1820,7 @@ function animMob(m,o,dt){const u=o.userData,b=u.body,sh=(MOBS[m.kind]||MOBS.gloo
     if(R.orbit)R.orbit.rotation.y=tt*1.7;
     for(const gl of R.glow)gl.scale.setScalar(gl.userData.r*(1+Math.sin(tt*3)*.12));}}
 function sync3d(dt){
-    if(S.cls){if(!meChar||meChar.cls!==S.cls||meChar.g!==gender()||meChar.lookKey!==lookKeyOf(lookOf())){if(meChar)scene.remove(meChar.root);meChar=makeChar(S.cls,S.outfit,gender());meChar.look=lookOf();meChar.lookKey=lookKeyOf(meChar.look);meChar.ring.visible=true;meChar.ring.scale.setScalar(2.15);meChar.ring.material.color.set("#FFF6C4");meChar.ring.material.opacity=1;attachVrm(meChar);
+    if(S.cls){if(!meChar||meChar.cls!==S.cls||meChar.g!==gender()||meChar.lookKey!==lookKeyOf(lookOf())){if(meChar)scene.remove(meChar.root);meChar=makeChar(S.cls,S.outfit,gender());meChar.persona=personaFor(S.cls);meChar.look=lookOf();meChar.lookKey=lookKeyOf(meChar.look);meChar.ring.visible=true;meChar.ring.scale.setScalar(2.15);meChar.ring.material.color.set("#FFF6C4");meChar.ring.material.opacity=1;attachVrm(meChar);
       const sh=shadowBlob();sh.scale.setScalar(1.45);sh.position.y=.03;meChar.root.add(sh);meChar.shBlob=sh;}
     setHat(meChar,S.outfit);meChar.root.visible=me.dead<=0||me.dead>2.2;
     const atk=performance.now()-(me.atkAt||0)<720,mv=moveSpeed(meChar,me.x,me.y,dt);
@@ -1798,7 +1832,7 @@ function sync3d(dt){
     placeChar(meChar,me.x,me.y,me.face||0,dt);aimWeapon(meChar,dt);}
   /* other players */
   const seen=new Set();peers.forEach(p=>{const pr=p.presence;seen.add(p.peer);let c=peerChars[p.peer];
-    if(!c||c.cls!==(pr.cls||"knight")||c.g!==(pr.g==="m"?"m":"f")||c.lookKey!==lookKeyOf(pr.look)){if(c)scene.remove(c.root);c=peerChars[p.peer]=makeChar(CLASSES[pr.cls]?pr.cls:"knight",pr.outfit,pr.g==="m"?"m":"f");c.look=pr.look||{};c.lookKey=lookKeyOf(pr.look);attachVrm(c);}
+    if(!c||c.cls!==(pr.cls||"knight")||c.g!==(pr.g==="m"?"m":"f")||c.lookKey!==lookKeyOf(pr.look)){if(c)scene.remove(c.root);c=peerChars[p.peer]=makeChar(CLASSES[pr.cls]?pr.cls:"knight",pr.outfit,pr.g==="m"?"m":"f");c.persona=personaFor(CLASSES[pr.cls]?pr.cls:"knight");c.look=pr.look||{};c.lookKey=lookKeyOf(pr.look);attachVrm(c);}
     setHat(c,pr.outfit);setWeaponTier(c,pr.wr||"common");const lp=lerpPeer(p),mv=moveSpeed(c,lp.x,lp.y,dt),pa=pr.atk&&Date.now()-pr.atk<400,sd=pr.sk&&SKM[pr.sk.k],ps=sd?(Date.now()-pr.sk.at)/(sd.dur*1000):2;c.skP=ps;c.jumpY=ps<1?skJump(pr.sk.k,ps):0;
     play(c,ps<1?"sk-"+pr.sk.k:pa?(pr.cls==="ember"?"holding-both-shoot":(pr.cls==="tide"||pr.cls==="wizard")?"interact-right":"attack-melee-right"):mv.moving?"sprint":"idle",false);placeChar(c,lp.x,lp.y,mv.moving&&!pa?mv.face:(+pr.face||0),dt);});
   for(const k in peerChars)if(!seen.has(k)){scene.remove(peerChars[k].root);delete peerChars[k];}
@@ -1864,7 +1898,7 @@ function drawOverlay(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
 /* render a hero portrait to an image (hero pick, wardrobe) */
 const VSHOT={};
 async function buildVrmShots(onlyG){const lk=lookOf(),lkk=lookKeyOf(lk);for(const g of ["f","m"]){if(onlyG&&g!==onlyG)continue;const B=(g==="m"&&HERO_VRM_M)?HERO_VRM_M:HERO_VRM;if(!B)continue;for(const k0 of Object.keys(CLASSES)){const k=k0+(g==="m"?"_m":"");if(VSHOT[k]&&VSHOT[k].lk===lkk)continue;try{const v=await parseVrm(B);styleVrm(v,k0,lk);const sc=new THREE.Scene();sc.add(new THREE.HemisphereLight("#FFFFFF","#B8A894",.75));const dl=new THREE.DirectionalLight("#FFF1D6",.85);dl.position.set(2,3,4);sc.add(dl);
-    const prev=scene;scene=sc;const c=makeChar(k0,"plain",g);scene=prev;c.look=lk;c.realMale=g==="m"&&!!HERO_VRM_M;attachVrmTo(c,v,true);c.cur="idle";for(let i=0;i<20;i++)animVrm(c,.03);VSHOT[k]={c,sc,lk:lkk};}catch(e){}}}
+    const prev=scene;scene=sc;const c=makeChar(k0,"plain",g);scene=prev;c.look=lk;c.persona=personaFor(k0);c.realMale=g==="m"&&!!HERO_VRM_M;attachVrmTo(c,v,true);c.cur="idle";for(let i=0;i<20;i++)animVrm(c,.03);VSHOT[k]={c,sc,lk:lkk};}catch(e){}}}
   for(const key in SHOTS)delete SHOTS[key];if($("#pick")&&!$("#pick").hidden)pickClass();if(tab==="wardrobe")renderCamp();}
 function heroShot(cls,outfitId,S0,rot,g){g=g||gender();const Z=S0||256;let sc,c;const V=VSHOT[cls+(g==='m'?'_m':'')];if(V){sc=V.sc;c=V.c;c.hatId=null;setHat(c,outfitId);}else{sc=new THREE.Scene();sc.add(new THREE.HemisphereLight("#FFFFFF","#B8A894",.75));const dl=new THREE.DirectionalLight("#FFF1D6",.85);dl.position.set(2,3,4);sc.add(dl);
   const prev=scene;scene=sc;c=makeChar(cls,outfitId,g);scene=prev;c.cur="idle";animHero(c,.01);}c.root.rotation.y=rot==null?-.35:rot;
@@ -1933,7 +1967,7 @@ function npcSpot(id){const n=NPC_BY[id];return{x:n.x+Math.sin(n.face)*1.15,y:n.y
 function npcNews(n){const q=curQuest();if(n.id==="elder")return S.q.told!==S.q.i;return q.npc===n.id;}
 const npcChars={};
 function updateNpcs(dt){if(!HERO_VRM)return;const now=performance.now();
-  NPCS.forEach(n=>{let c=npcChars[n.id];if(!c){c=npcChars[n.id]=makeChar(n.cls,"plain",n.g);c.look=n.look;c.lookKey="npc:"+n.id;}
+  NPCS.forEach(n=>{let c=npcChars[n.id];if(!c){c=npcChars[n.id]=makeChar(n.cls,"plain",n.g);c.look=n.look;c.persona=personaFor(n.id);c.lookKey="npc:"+n.id;}
     if(!c.vrm&&!c.vrmLoading)attachVrm(c);
     const d=Math.hypot(me.x-n.x,me.y-n.y),want=d<5?Math.atan2(me.x-n.x,me.y-n.y):n.face,busy=(n.bark&&n.bark.until>now)||dlgNpc===n;
     play(c,busy?"interact-right":"idle",false);placeChar(c,n.x,n.y,want,dt);});}
