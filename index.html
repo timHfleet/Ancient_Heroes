@@ -186,6 +186,20 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-of
 .quest.pop{animation:qpop .5s ease}
 @keyframes qpop{0%{transform:scale(1)}35%{transform:scale(1.06);box-shadow:0 0 22px rgba(255,214,90,.75)}100%{transform:scale(1)}}
 @media (max-width:640px){.quest{top:auto;bottom:182px;left:8px;width:200px;font-size:11px;padding:6px 8px}.quest p{display:none}}
+
+/* townsfolk: talk prompt and dialogue box */
+.talkBtn{left:50%;bottom:118px;transform:translateX(-50%);pointer-events:auto;font:800 13px Outfit,Nunito,sans-serif;color:#3A2412;background:linear-gradient(180deg,#FFF3C4,#F0C14A);border:1px solid #A56B12;border-radius:999px;padding:6px 14px;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.3);opacity:1}
+.talkBtn kbd{font:800 10px Outfit,sans-serif;background:#3A2412;color:#FFE7A6;border-radius:4px;padding:1px 5px;margin-left:4px}
+.npcDlg{left:50%;bottom:96px;transform:translateX(-50%);width:min(460px,92vw);pointer-events:auto;background:linear-gradient(180deg,rgba(46,30,72,.95),rgba(22,14,38,.93));border:2px solid #E8C56A;border-radius:14px;padding:10px 14px 12px;color:#FFF3D6;font:600 14px/1.45 Outfit,Nunito,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.npcDlg .nh{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.npcDlg .nh b{font:800 17px Outfit,Nunito,sans-serif;color:#FFE7A6}
+.npcDlg .nh span{font:800 10px Outfit,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#3A2412;background:#E8C56A;border-radius:999px;padding:2px 8px}
+.npcDlg .nh button{margin-left:auto;background:none;border:0;color:#E7D3A4;font-size:16px;cursor:pointer}
+.npcDlg p{margin:0 0 10px;white-space:pre-line}
+.npcDlg .nb{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.npcDlg .nb button{font:800 13px Outfit,Nunito,sans-serif;border-radius:999px;padding:5px 14px;cursor:pointer;border:1px solid #E8C56A;background:rgba(255,231,166,.08);color:#FFE7A6}
+.npcDlg .nb button.main{color:#3A2412;background:linear-gradient(180deg,#FFE9A8,#F0C14A);border-color:#A56B12}
+@media (max-width:640px){.npcDlg{bottom:150px;font-size:13px}.talkBtn{bottom:160px}}
 </style>
 <style id="mmo">
 /* Compact translucent mobile-MMO frame. The world stays visible through every panel. */
@@ -337,6 +351,9 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-of
       <button class="sk swap" type="button" id="swapBtn" title="Swap target"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <div class="hud toast" id="toast" hidden></div>
+    <button type="button" class="hud talkBtn" id="talkBtn" hidden title="Talk (F)">💬 Talk to <span id="talkWho"></span> <kbd>F</kbd></button>
+    <div class="hud npcDlg" id="npcDlg" hidden role="dialog" aria-labelledby="npcName"><div class="nh"><b id="npcName"></b><span id="npcRole"></span><button type="button" id="npcX" title="Close">✕</button></div>
+      <p id="npcText"></p><div class="nb" id="npcBtns"></div></div>
     <div class="hud tgt" id="tgt" hidden><div class="tgtPic" id="tgtPic"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="tgtIco" d=""/></svg></div><div class="tgtMain"><div class="tgtName"><b id="tgtName"></b><span id="tgtLv"></span></div><div class="tgtBar"><i id="tgtHp"></i></div></div></div>
     <div class="cutin" id="cutin" hidden><div class="band" id="cutBand"><img id="cutImg" alt=""><b id="cutName"></b></div></div>
     <div class="pick" id="pick" hidden>
@@ -1785,6 +1802,8 @@ function sync3d(dt){
     setHat(c,pr.outfit);setWeaponTier(c,pr.wr||"common");const lp=lerpPeer(p),mv=moveSpeed(c,lp.x,lp.y,dt),pa=pr.atk&&Date.now()-pr.atk<400,sd=pr.sk&&SKM[pr.sk.k],ps=sd?(Date.now()-pr.sk.at)/(sd.dur*1000):2;c.skP=ps;c.jumpY=ps<1?skJump(pr.sk.k,ps):0;
     play(c,ps<1?"sk-"+pr.sk.k:pa?(pr.cls==="ember"?"holding-both-shoot":(pr.cls==="tide"||pr.cls==="wizard")?"interact-right":"attack-melee-right"):mv.moving?"sprint":"idle",false);placeChar(c,lp.x,lp.y,mv.moving&&!pa?mv.face:(+pr.face||0),dt);});
   for(const k in peerChars)if(!seen.has(k)){scene.remove(peerChars[k].root);delete peerChars[k];}
+  /* townsfolk */
+  updateNpcs(dt);
   /* monsters */
   const alive=new Set(mobs);mobs.forEach(m=>{let o=mobObjs.get(m);if(!o){o=makeMob3(m.kind);prepMob(o);mobObjs.set(m,o);}animMob(m,o,dt);});
   for(const [m,o] of mobObjs)if(!alive.has(m)){dropMob(o);mobObjs.delete(m);}
@@ -1826,6 +1845,7 @@ function drawOverlay(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
     namePlate(p.x,p.y,"[Lv "+m.lv+"]",MOBS[m.kind].name,m.hp/m.maxHp,"<Wild>");});
   if(bossAlive()){const p=toScreen(BOSS.tx,4.9,BOSS.ty);if(p&&Math.hypot(BOSS.tx-me.x,BOSS.ty-me.y)<24){ctx.font="700 16px Cinzel,serif";ctx.textAlign="center";ctx.fillStyle="#FFE7EE";ctx.strokeStyle="rgba(29,35,64,.8)";ctx.lineWidth=4;ctx.strokeText(BOSS.name,p.x,p.y);ctx.fillText(BOSS.name,p.x,p.y);}}
   peers.forEach(p=>{const pr=p.presence,lp=smooth[p.peer]||{x:+pr.x,y:+pr.y},s=toScreen(lp.x,2.2,lp.y);if(!s)return;nameTag(s.x,s.y,nameOf(p.by||pr.uid,"Player"),"Lv "+(pr.lv|0));const b=bubbles[p.peer];if(b&&b.until>performance.now())bubble(s.x,s.y-14,b.text);});
+  drawNpcLabels();
   if(S.cls&&me.dead<=0){const s=toScreen(me.x,2.35,me.y);if(s){namePlate(s.x,s.y-8,PLATE_TITLE[S.cls]||"[Hero]",nameOf(myId,"You"),me.hp/stats().maxHp);const b=bubbles.me;if(b&&b.until>performance.now())bubble(s.x,s.y-28,b.text);}
     const gnd=toScreen(me.x,.05,me.y);if(gnd){ctx.strokeStyle="rgba(255,255,255,.72)";ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(gnd.x,gnd.y,34,13,0,0,Math.PI*2);ctx.stroke();
       const tg=me.target&&!me.target.dead?me.target:null;if(tg){const q=toScreen(tg.x,.4,tg.y);let dx=(q?q.x:W/2)-gnd.x,dy=(q?q.y:H/2)-gnd.y;if(!q){const v=new THREE.Vector3(tg.x,1,tg.y).project(camera);dx=(v.x*.5+.5)*W-gnd.x;dy=(-v.y*.5+.5)*H-gnd.y;if(v.z>1){dx=-dx;dy=-dy;}}
@@ -1882,12 +1902,67 @@ const mini=$("#mini"),mctx=mini.getContext("2d"),mapImg=document.createElement("
 function drawMini(){const s=mini.width,k=s/44;mctx.fillStyle="#3AA7E0";mctx.fillRect(0,0,s,s);mctx.imageSmoothingEnabled=false;
   mctx.drawImage(mapImg,me.x-22,me.y-22,44,44,0,0,s,s);
   const dot=(x,y,c,r)=>{mctx.fillStyle=c;mctx.beginPath();mctx.arc((x-me.x+22)*k,(y-me.y+22)*k,r,0,Math.PI*2);mctx.fill();};
-  if(bossAlive())dot(BOSS.tx,BOSS.ty,"#FF5C8A",7);mobs.forEach(m=>{if(!m.dead)dot(m.x,m.y,"#FF8A5C",2.5);});peers.forEach(p=>{const lp=lerpPeer(p);dot(lp.x,lp.y,"#fff",5);});dot(CX,CY,"#FFE14D",5);drawQuestMarker(s,k);
+  if(bossAlive())dot(BOSS.tx,BOSS.ty,"#FF5C8A",7);mobs.forEach(m=>{if(!m.dead)dot(m.x,m.y,"#FF8A5C",2.5);});peers.forEach(p=>{const lp=lerpPeer(p);dot(lp.x,lp.y,"#fff",5);});dot(CX,CY,"#FFE14D",5);NPCS.forEach(n=>dot(n.x,n.y,"#FFF3C4",3.2));drawQuestMarker(s,k);
   mctx.strokeStyle="#FFE08A";mctx.lineWidth=3;dot(me.x,me.y,"#7AD7FF",6);mctx.beginPath();mctx.arc(s/2,s/2,6,0,Math.PI*2);mctx.stroke();
   /* arrow toward the boss when it is off the map */
   if(bossAlive()&&Math.hypot(BOSS.tx-me.x,BOSS.ty-me.y)>21){const a=Math.atan2(BOSS.ty-me.y,BOSS.tx-me.x);mctx.fillStyle="#FF5C8A";mctx.save();mctx.translate(s/2+Math.cos(a)*s*.42,s/2+Math.sin(a)*s*.42);mctx.rotate(a);mctx.beginPath();mctx.moveTo(8,0);mctx.lineTo(-6,-6);mctx.lineTo(-6,6);mctx.fill();mctx.restore();}}
 /* smooth other players between presence updates */
 const smooth={};function lerpPeer(p){const pr=p.presence,s=smooth[p.peer]||(smooth[p.peer]={x:+pr.x,y:+pr.y});s.x+=(+pr.x-s.x)*.2;s.y+=(+pr.y-s.y)*.2;return s;}
+
+/* ===================== townsfolk: NPCs in the harbor who hand out quests and run the camp's shops ===================== */
+/* positions sit on open ground around the crossroads; face is the way they look when you're not near (0 = south, PI/2 = east) */
+const NPCS=[
+  {id:"elder",name:"Elder Mira",role:"Quests",cls:"tide",g:"f",look:{hair:"silver",top:"#7A5FA8",bottom:"#3A2F52"},x:68.4,y:72.9,face:Math.PI/2,
+    barks:["Monsters again…","Stay safe, hero!","The meadow is south.","Have you met Coach Rin?"]},
+  {id:"coach",name:"Coach Rin",role:"Training",cls:"assassin",g:"f",look:{hair:"red",top:"#C8423A",bottom:"#2A2A38"},x:72.8,y:73.3,face:-Math.PI/2,tab:"train",
+    barks:["One more rep!","Gold makes you strong.","Train hard, hunt harder!","Speed is everything."],
+    talk:()=>{const c=Math.min(...UPG.filter(u=>!(u.max&&S.up[u.k]>=u.max)).map(upCost));return `Gold in, power out! Sharper blades, tougher skin, luckier crits. Your cheapest lesson costs ${fmt(c)} gold, and you have ${fmt(S.gold)}.`;},btn:"Open Training"},
+  {id:"smith",name:"Brann the Smith",role:"Gear",cls:"knight",g:"m",look:{hair:"black",top:"#5A4A3A",bottom:"#2A2420"},x:72.5,y:65.2,face:-Math.PI/2,tab:"gear",
+    barks:["*clang* *clang*","Fine steel, this.","Bring me your drops!","Legendary? Show me!"],
+    talk:()=>{const n=(S.bag||[]).length;return n?`You're carrying ${n} piece${n>1?"s":""} of gear. Equip the best, sell the rest, and let me hammer some + into your favourites.`:"Monsters drop weapons and armor out there. Bring them back and I'll show you how to make them shine.";},btn:"Open Gear"},
+  {id:"pip",name:"Pip the Pet Keeper",role:"Pets",cls:"ember",g:"f",look:{hair:"pink",top:"#F2A0C0",bottom:"#5A3A4A"},x:69.3,y:64.6,face:Math.PI/2,tab:"pets",
+    barks:["Who's a good Puffling?","Eggs! Fresh eggs!","Pets love pearls.","Moon Mantas are rare!"],
+    talk:()=>`Every egg costs 20 pearls, and you have ${S.gems}. Duplicates make a pet stronger, and the rarest, the Moon Manta, hits hardest of all.`,btn:"Open Pets"},
+  {id:"tailor",name:"Lumi the Tailor",role:"Wardrobe",cls:"wizard",g:"m",look:{hair:"teal",top:"#2FB4C4",bottom:"#1E4A5A"},x:67.6,y:68.6,face:Math.PI/2,tab:"wardrobe",
+    barks:["Fashion is power!","That outfit? Really?","New colours today!","Look good, fight good."],
+    talk:()=>{const nx=OUTFITS.find(o=>o.lv>S.lv);return `Pick your hair and clothes colours, or load your own VRoid hero. `+(nx?`At level ${nx.lv} I'll have the ${nx.name} outfit ready: ${nx.bonus.toLowerCase()}.`:"You've unlocked every outfit I make!");},btn:"Open Wardrobe"}];
+const NPC_BY=Object.fromEntries(NPCS.map(n=>[n.id,n]));
+/* where you stand to talk: a step in front of them */
+function npcSpot(id){const n=NPC_BY[id];return{x:n.x+Math.sin(n.face)*1.15,y:n.y+Math.cos(n.face)*1.15};}
+/* the elder has news when the current quest hasn't been told yet; a shop keeper when your quest is about them */
+function npcNews(n){const q=curQuest();if(n.id==="elder")return S.q.told!==S.q.i;return q.npc===n.id;}
+const npcChars={};
+function updateNpcs(dt){if(!HERO_VRM)return;const now=performance.now();
+  NPCS.forEach(n=>{let c=npcChars[n.id];if(!c){c=npcChars[n.id]=makeChar(n.cls,"plain",n.g);c.look=n.look;c.lookKey="npc:"+n.id;}
+    if(!c.vrm&&!c.vrmLoading)attachVrm(c);
+    const d=Math.hypot(me.x-n.x,me.y-n.y),want=d<5?Math.atan2(me.x-n.x,me.y-n.y):n.face,busy=(n.bark&&n.bark.until>now)||dlgNpc===n;
+    play(c,busy?"interact-right":"idle",false);placeChar(c,n.x,n.y,want,dt);});}
+function drawNpcLabels(){const now=performance.now();NPCS.forEach(n=>{if(Math.hypot(n.x-me.x,n.y-me.y)>17)return;const p=toScreen(n.x,2.25,n.y);if(!p)return;
+  nameTag(p.x,p.y,n.name,n.role,"#FFE7A6");let top=p.y-14;
+  if(npcNews(n)){const b=Math.sin(now/180)*3,y=p.y-30+b;ctx.fillStyle="#FFD54A";ctx.strokeStyle="#5A3A08";ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(p.x,y,11,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#3A2412";ctx.font="900 16px Nunito,sans-serif";ctx.textAlign="center";ctx.fillText("!",p.x,y+6);top=p.y-44;}
+  if(n.bark&&n.bark.until>now&&dlgNpc!==n)bubble(p.x,top,n.bark.text);});}
+function npcAtScreen(px,py){let best=null,bd=56;NPCS.forEach(n=>{const q=toScreen(n.x,1,n.y);if(!q)return;const d=Math.hypot(q.x-px,q.y-py);if(d<bd){bd=d;best=n;}});return best;}
+function talkTo(n){if(me.dead>0)return;me.target=null;nav=null;if(Math.hypot(me.x-n.x,me.y-n.y)<2.6){me.dest=null;openDlg(n);return;}const sp=npcSpot(n.id);me.dest={x:sp.x,y:sp.y};me.talk=n.id;}
+function nearestNpc(r){let best=null,bd=r;NPCS.forEach(n=>{const d=Math.hypot(me.x-n.x,me.y-n.y);if(d<bd){bd=d;best=n;}});return best;}
+function talkNearest(){const n=nearestNpc(2.6);if(n)openDlg(n);}
+let dlgNpc=null,barkT=4;
+function openCampTab(k){tab=k;renderCamp();const c=document.querySelector(".camp");if(c)c.scrollIntoView({behavior:"smooth",block:"start"});}
+function openDlg(n){dlgNpc=n;n.bark=null;const box=$("#npcDlg");$("#npcName").textContent=n.name;$("#npcRole").textContent=n.role;const btns=$("#npcBtns");btns.innerHTML="";
+  const add=(label,fn,main)=>{const b=document.createElement("button");b.type="button";b.textContent=label;if(main)b.className="main";b.addEventListener("click",fn);btns.append(b);};
+  if(n.id==="elder"){const q=curQuest();S.q.told=S.q.i;
+    $("#npcText").textContent=(q.say||"")+(q.ev==="talk"?"":`\n\nYour quest: ${q.t}. ${typeof q.d==="function"?q.d():q.d}`);
+    const at=q.ev!=="talk"&&q.at&&q.at();if(at)add("Show me the way",()=>{closeDlg();questGo();},true);if(q.ev==="talk")add("I'll help!",()=>{qEvent("talk",0);questTick();},true);else add("Farewell",closeDlg,!at);}
+  else{$("#npcText").textContent=n.talk();add(n.btn,()=>{closeDlg();openCampTab(n.tab);},true);add("Bye",closeDlg);}
+  box.hidden=false;renderQuest(true);}
+function closeDlg(){dlgNpc=null;const b=$("#npcDlg");if(b)b.hidden=true;}
+/* every HUD tick: arrive-and-talk, the Talk prompt when close, walking away closes the chat, and the odd remark */
+function npcTick(){if(!S.cls)return;
+  if(me.talk){const n=NPC_BY[me.talk];if(!n)me.talk=null;else if(Math.hypot(me.x-n.x,me.y-n.y)<2.6){me.dest=null;nav=null;me.talk=null;openDlg(n);}else if(!me.dest)me.talk=null;}
+  if(dlgNpc&&Math.hypot(me.x-dlgNpc.x,me.y-dlgNpc.y)>4.5)closeDlg();
+  const near=dlgNpc?null:nearestNpc(2.6),tb=$("#talkBtn");if(tb){tb.hidden=!near;if(near)$("#talkWho").textContent=near.name;}
+  barkT-=.2;if(barkT<=0){barkT=7+Math.random()*8;const pool=NPCS.filter(n=>n!==dlgNpc&&Math.hypot(n.x-me.x,n.y-me.y)<11);
+    if(pool.length){const n=pool[Math.floor(Math.random()*pool.length)];n.bark={text:n.barks[Math.floor(Math.random()*n.barks.length)],until:performance.now()+4200};}}}
 
 /* ===================== quests: a guided chain that introduces each part of the game, then a repeatable hunt ===================== */
 /* a reachable spot inside zone z, searched from the side the player is on (south first for the meadow) */
@@ -1899,29 +1974,31 @@ function zonePoint(z){if(_zp[z])return _zp[z];const r0=z?ZONES[z-1].r:0,r1=Math.
 /* auto hunt in the harbor walks to the closest edge of the meadow (toward the current quest if it has a place) */
 function huntExit(){const q=curQuest(),at=q.at&&q.at();if(at&&zoneAt(at.x,at.y)>0)return{x:at.x,y:at.y};return zonePoint(1);}
 const QUESTS=[
-  {t:"Leave the harbor",d:"Walk south into Bloom Meadow. Tap Go, or click the ground to walk.",at:()=>zonePoint(1),done:()=>zoneAt(me.x,me.y)>=1,rw:{gold:20}},
-  {t:"First hunt",d:"Defeat 5 monsters. Tap a monster to fight it, or turn on Auto hunt.",ev:"kill",z:1,n:5,at:()=>zonePoint(1),rw:{gold:40,xp:.5}},
-  {t:"Train",d:"Open Train below the map and buy any upgrade with your gold.",done:()=>Object.values(S.up).some(v=>v>0),rw:{gems:5}},
-  {t:"Show your power",d:()=>`Use ${cls().skill}: press 1 or Space, or tap the big skill orb.`,ev:"skill",n:1,at:()=>zonePoint(1),rw:{gold:30}},
-  {t:"Getting stronger",d:"Reach level 5. Keep hunting in Bloom Meadow.",done:()=>S.lv>=5,at:()=>zonePoint(1),rw:{gold:80,gems:5}},
-  {t:"Gear up",d:"Monsters sometimes drop weapons and armor. Equip one in the Gear tab.",ev:"equip",n:1,at:()=>zonePoint(1),rw:{gold:120}},
-  {t:"A loyal friend",d:"Hatch a pet in the Pets tab for 20 pearls. Pets fight beside you.",ev:"hatch",n:1,rw:{gems:10}},
-  {t:"Into the woods",d:"Enter Whisper Woods (monsters level 6–14).",at:()=>zonePoint(2),done:()=>zoneAt(me.x,me.y)>=2,rw:{gold:150}},
-  {t:"Woods patrol",d:"Defeat 25 monsters in Whisper Woods or beyond.",ev:"kill",z:2,n:25,at:()=>zonePoint(2),rw:{gold:300,gems:10}},
-  {t:"Titan hunter",d:"Strike the Coral Titan, the world boss north of the harbor.",ev:"boss",n:1,at:()=>({x:BOSS.tx,y:BOSS.ty+3}),rw:{gems:15}},
-  {t:"Seasoned hero",d:"Reach level 14.",done:()=>S.lv>=14,at:()=>zonePoint(2),rw:{gold:700,gems:10}},
-  {t:"Fire and ash",d:"Enter Ember Ridge (monsters level 14–24).",at:()=>zonePoint(3),done:()=>zoneAt(me.x,me.y)>=3,rw:{gold:900}},
-  {t:"Ridge champion",d:"Defeat 40 monsters in Ember Ridge or beyond.",ev:"kill",z:3,n:40,at:()=>zonePoint(3),rw:{gems:20}},
-  {t:"To the stars",d:"Reach Starfall Coast, the far shore (level 24+).",at:()=>zonePoint(4),done:()=>zoneAt(me.x,me.y)>=4,rw:{gems:25}}];
+  {t:"Meet the Elder",npc:"elder",d:"Talk to Elder Mira by the crossroads (look for the gold !). Click her, or press F when close.",ev:"talk",z:0,n:1,at:()=>npcSpot("elder"),rw:{gold:10},
+    say:"Welcome, young hero! I'm Mira, elder of Heroes' Harbor. Monsters have crept across our island, and we need someone brave. Will you help us?"},
+  {t:"Leave the harbor",say:"Bloom Meadow lies just south of town. Start there: the Gloops and Bunbees are gentle, mostly.",d:"Walk south into Bloom Meadow. Tap Go, or click the ground to walk.",at:()=>zonePoint(1),done:()=>zoneAt(me.x,me.y)>=1,rw:{gold:20}},
+  {t:"First hunt",say:"Defeat five monsters in the meadow. Tap one to fight it, or let Auto hunt find them for you.",d:"Defeat 5 monsters. Tap a monster to fight it, or turn on Auto hunt.",ev:"kill",z:1,n:5,at:()=>zonePoint(1),rw:{gold:40,xp:.5}},
+  {t:"Train",npc:"coach",at:()=>npcSpot("coach"),say:"You've earned some gold! Coach Rin, right across the crossroads, will train you for a fee.",d:"Open Train below the map and buy any upgrade with your gold.",done:()=>Object.values(S.up).some(v=>v>0),rw:{gems:5}},
+  {t:"Show your power",say:"Every hero has a signature move. Unleash yours: press 1 or Space, or tap the big skill orb.",d:()=>`Use ${cls().skill}: press 1 or Space, or tap the big skill orb.`,ev:"skill",n:1,at:()=>zonePoint(1),rw:{gold:30}},
+  {t:"Getting stronger",say:"Keep hunting in Bloom Meadow until you reach level 5. Come back to rest whenever you're hurt.",d:"Reach level 5. Keep hunting in Bloom Meadow.",done:()=>S.lv>=5,at:()=>zonePoint(1),rw:{gold:80,gems:5}},
+  {t:"Gear up",npc:"smith",say:"Monsters drop weapons and armor. Equip something better, and ask Brann the Smith to enhance it.",d:"Monsters sometimes drop weapons and armor. Equip one in the Gear tab.",ev:"equip",n:1,at:()=>zonePoint(1),rw:{gold:120}},
+  {t:"A loyal friend",npc:"pip",at:()=>npcSpot("pip"),say:"Pip raises the island's pets. Twenty pearls will hatch you a little friend who fights at your side.",d:"Hatch a pet in the Pets tab for 20 pearls. Pets fight beside you.",ev:"hatch",n:1,rw:{gems:10}},
+  {t:"Into the woods",say:"You're ready for Whisper Woods, past the meadow. The mushrooms there bite back.",d:"Enter Whisper Woods (monsters level 6–14).",at:()=>zonePoint(2),done:()=>zoneAt(me.x,me.y)>=2,rw:{gold:150}},
+  {t:"Woods patrol",say:"The woods are crawling with Mushlings and Fog Wisps. Thin them out: twenty-five should do.",d:"Defeat 25 monsters in Whisper Woods or beyond.",ev:"kill",z:2,n:25,at:()=>zonePoint(2),rw:{gold:300,gems:10}},
+  {t:"Titan hunter",say:"The Coral Titan rises north of town. No one beats it alone, but every blow you land helps every hero.",d:"Strike the Coral Titan, the world boss north of the harbor.",ev:"boss",n:1,at:()=>({x:BOSS.tx,y:BOSS.ty+3}),rw:{gems:15}},
+  {t:"Seasoned hero",say:"Grow strong in the woods. When you reach level 14, the ridge awaits.",d:"Reach level 14.",done:()=>S.lv>=14,at:()=>zonePoint(2),rw:{gold:700,gems:10}},
+  {t:"Fire and ash",say:"Ember Ridge burns beyond the woods. Thornbacks and Ember Imps don't forgive mistakes.",d:"Enter Ember Ridge (monsters level 14–24).",at:()=>zonePoint(3),done:()=>zoneAt(me.x,me.y)>=3,rw:{gold:900}},
+  {t:"Ridge champion",say:"Clear forty monsters from Ember Ridge, and the whole island will know your name.",d:"Defeat 40 monsters in Ember Ridge or beyond.",ev:"kill",z:3,n:40,at:()=>zonePoint(3),rw:{gems:20}},
+  {t:"To the stars",say:"Only the bravest reach Starfall Coast, the far shore. Crystal Golems guard it. Go, Ancient Hero.",d:"Reach Starfall Coast, the far shore (level 24+).",at:()=>zonePoint(4),done:()=>zoneAt(me.x,me.y)>=4,rw:{gems:25}}];
 /* after the chain: a repeatable hunt whose reward grows with your level */
 function curQuest(){if(!S.q)S.q={i:0,c:0};if(S.q.i<QUESTS.length)return QUESTS[S.q.i];
-  return{t:"Monster hunt #"+(S.q.i-QUESTS.length+1),d:"Defeat 50 monsters anywhere outside the harbor.",ev:"kill",z:1,n:50,rep:true,rw:{gold:Math.round(220*Math.pow(1.17,S.lv-1)),gems:5,xp:1}};}
+  return{t:"Monster hunt #"+(S.q.i-QUESTS.length+1),say:"You've become a true Ancient Hero. The island still needs you: hunt wherever the monsters gather.",d:"Defeat 50 monsters anywhere outside the harbor.",ev:"kill",z:1,n:50,rep:true,rw:{gold:Math.round(220*Math.pow(1.17,S.lv-1)),gems:5,xp:1}};}
 function qEvent(kind,arg){const q=curQuest();if(q.ev!==kind)return;if(q.z!=null&&!(arg>=q.z))return;S.q.c=(S.q.c||0)+1;renderQuest();}
 function rewardText(rw){const a=[];if(rw.gold)a.push(fmt(rw.gold)+" gold");if(rw.gems)a.push(rw.gems+" pearls");if(rw.xp)a.push("bonus XP");return a.join(", ");}
 function questTick(){if(!S.cls||me.dead>0)return;const q=curQuest(),ok=q.done?q.done():(S.q.c||0)>=q.n;if(!ok)return;
   const rw=q.rw;if(rw.gold)S.gold+=rw.gold;if(rw.gems)S.gems+=rw.gems;if(rw.xp)gainXp(xpNeed(S.lv)*rw.xp);
   toast(`Quest complete: ${q.t}! +${rewardText(rw)}`);burst(me.x,me.y,.8,34,"#FFE08A","#FFFFFF",2.6,3.2,1.1);impact(false);
-  S.q.i++;S.q.c=0;save();renderQuest(true);}
+  S.q.i++;S.q.c=0;save();renderQuest(true);if(dlgNpc&&dlgNpc.id==="elder")openDlg(dlgNpc);}
 let lastQuestKey="";
 function renderQuest(fresh){const box=$("#quest");if(!box)return;if(!S.cls){box.hidden=true;return;}box.hidden=false;const q=curQuest();
   const desc=typeof q.d==="function"?q.d():q.d,prog=q.done?null:Math.min(q.n,S.q.c||0),at=q.at&&q.at();
@@ -1930,7 +2007,7 @@ function renderQuest(fresh){const box=$("#quest");if(!box)return;if(!S.cls){box.
   $("#qProg").hidden=prog==null;if(prog!=null){$("#qBar").style.width=(100*prog/q.n)+"%";$("#qNum").textContent=`${prog} / ${q.n}`;}
   $("#qRw").textContent="Reward: "+rewardText(q.rw);$("#qGo").hidden=!at;
   if(fresh){box.classList.remove("pop");void box.offsetWidth;box.classList.add("pop");}}
-function questGo(){const q=curQuest(),at=q.at&&q.at();if(!at||me.dead>0)return;me.target=null;nav=null;me.dest={x:at.x,y:at.y};
+function questGo(){const q=curQuest(),at=q.at&&q.at();if(!at||me.dead>0)return;if(q.npc&&NPC_BY[q.npc]&&q.npc!=="smith"){talkTo(NPC_BY[q.npc]);return;}me.target=null;nav=null;me.dest={x:at.x,y:at.y};
   if(q.ev==="kill"&&!S.hunt){S.hunt=true;renderHud();toast("Auto hunt on: you'll fight when you arrive");}}
 /* minimap: a gold marker on the quest spot, or an arrow at the edge when it's off the map */
 function drawQuestMarker(s,k){const q=curQuest(),at=q.at&&q.at();if(!at)return;const dx=at.x-me.x,dy=at.y-me.y,pulse=1+.25*Math.sin(t*5);
@@ -2020,7 +2097,7 @@ function step(now){let dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now;if(h
 let tab="train",toastT=0;
 function toast(m){const e=$("#toast");e.textContent=m;e.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>e.hidden=true,2600);}
 const sessionT0=Date.now();
-function renderHud(){if(!S.cls)return;questTick();renderQuest();const s=stats();$("#meName").textContent=nameOf(myId,"Hero");$("#meLv").textContent=String(S.lv);const cp=$("#meCp");if(cp)cp.textContent="CP "+fmt(power());
+function renderHud(){if(!S.cls)return;questTick();npcTick();renderQuest();const s=stats();$("#meName").textContent=nameOf(myId,"Hero");$("#meLv").textContent=String(S.lv);const cp=$("#meCp");if(cp)cp.textContent="CP "+fmt(power());
   const face=$("#meFace");if(face&&ready3d){const k=S.cls+"|"+S.outfit+"|"+gender()+"|"+lookKeyOf(lookOf())+"|"+!!VSHOT[S.cls+(gender()==="m"?"_m":"")];if(face.dataset.k!==k){face.dataset.k=k;try{face.src=shot(S.cls,S.outfit);}catch(e){}}}
   $("#hpBar").style.width=Math.max(0,me.hp/s.maxHp*100)+"%";const mpEl=$("#mpBar");if(mpEl)mpEl.style.width=Math.max(0,(1-skillCd/SKILL_CD)*100)+"%";const xpEl=$("#xpBar");if(xpEl)xpEl.style.width=(S.xp/xpNeed(S.lv)*100)+"%";
   const bs=[];if(zoneAt(me.x,me.y)===0)bs.push("#7AD7FF");if(S.hunt)bs.push("#FFD56A");if(skillCd<=0)bs.push("#E39BFF");if(me.hp<s.maxHp)bs.push("#5FDD6E");const buff=$("#buffs");if(buff)buff.innerHTML=bs.map(c=>`<i style="background:${c}"></i>`).join("");
@@ -2128,6 +2205,7 @@ $("#waveBtn").addEventListener("click",()=>{addLog("You","Hello!");bubbles.me={t
   const end=()=>{id=null;joy.x=joy.y=0;knob.style.transform="";};el.addEventListener("pointerdown",e=>{id=e.pointerId;try{el.setPointerCapture(e.pointerId);}catch(err){}move(e);e.preventDefault();});
   el.addEventListener("pointermove",e=>{if(e.pointerId===id)move(e);});el.addEventListener("pointerup",end);el.addEventListener("pointercancel",end);})();
 $("#qGo").addEventListener("click",questGo);
+$("#talkBtn").addEventListener("click",talkNearest);$("#npcX").addEventListener("click",closeDlg);
 $("#huntBtn").addEventListener("click",()=>{S.hunt=!S.hunt;toast(S.hunt?(zoneAt(me.x,me.y)===0?"Auto hunt on: heading out to the hunting grounds":"Auto hunt on: your hero finds monsters nearby"):"Auto hunt off");save();renderHud();});
 $("#homeBtn").addEventListener("click",()=>{if(me.dead>0)return;me.target=null;me.dest=null;me.x=CX+.5;me.y=CY+2.5;cam.x=me.x;cam.y=me.y;mobs=[];toast("Back at Heroes' Harbor");});
 $("#chatForm").addEventListener("submit",e=>{e.preventDefault();const inp=$("#chatIn"),text=inp.value.trim().slice(0,120);if(!text)return;inp.value="";inp.blur();
@@ -2136,7 +2214,7 @@ $("#chatForm").addEventListener("submit",e=>{e.preventDefault();const inp=$("#ch
 /* walking: keys, click or tap */
 const KEYMAP={ArrowUp:1,ArrowDown:1,ArrowLeft:1,ArrowRight:1,w:1,a:1,s:1,d:1};
 window.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key==="q"||e.key==="Q")camYaw-=Math.PI/8;if(e.key==="e"||e.key==="E")camYaw+=Math.PI/8;const k=e.key.length===1?e.key.toLowerCase():e.key;if(KEYMAP[k]){keys[k]=true;e.preventDefault();}
-  if(e.key===" "||e.key==="1"){useSkill();e.preventDefault();}if(e.key==="2")useSkill2();if(e.key==="3")useSkill3();if(e.key==="Enter"){$("#chatIn").focus();e.preventDefault();}});
+  if(e.key===" "||e.key==="1"){useSkill();e.preventDefault();}if(e.key==="2")useSkill2();if(e.key==="3")useSkill3();if(e.key==="Enter"){$("#chatIn").focus();e.preventDefault();}if(e.key==="f"||e.key==="F")talkNearest();if(e.key==="Escape")closeDlg();});
 window.addEventListener("keyup",e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;keys[k]=false;});
 window.addEventListener("blur",()=>{keys={};});
 let drag=null;
@@ -2146,6 +2224,7 @@ cv.addEventListener("pointermove",e=>{if(!drag||drag.id!==e.pointerId)return;con
 cv.addEventListener("pointerup",e=>{const d=drag;drag=null;if(!d||d.moved)return;tapWorld(e);});
 cv.addEventListener("pointercancel",()=>{drag=null;});
 function tapWorld(e){if(!S.cls||me.dead>0||!ready3d)return;const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+  {const np=npcAtScreen(px,py);if(np){talkTo(np);return;}}
   let best=null,bd=72;mobs.forEach(m=>{if(m.dead)return;const q=toScreen(m.x,.45,m.y);if(!q)return;const d=Math.hypot(q.x-px,q.y-py);if(d<bd){bd=d;best=m;}});
   if(best){me.target=best;me.dest=null;return;}
   if(bossAlive()){const q=toScreen(BOSS.tx,1.5,BOSS.ty);if(q&&Math.hypot(q.x-px,q.y-py)<90){me.target=null;me.dest={x:BOSS.tx,y:BOSS.ty+2,boss:true};return;}}

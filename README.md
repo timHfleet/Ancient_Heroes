@@ -44,9 +44,13 @@ In the Wardrobe, pick a hair colour, a top colour and a bottoms colour. The stri
 
 Make a character in VRoid Studio (free), choose **Export → Export as VRM**, then in the game open **Wardrobe → Load .vrm file**. Your model replaces the built-in hero, keeps your class weapon, and is animated by the game. It is saved in your browser on that device.
 
+## Townsfolk
+
+Five NPCs live around the harbor crossroads: **Elder Mira** (quests and story), **Coach Rin** (Training), **Brann the Smith** (Gear), **Pip the Pet Keeper** (Pets) and **Lumi the Tailor** (Wardrobe). Click one to walk over and talk, or press **F** (or the Talk button) when close; **Esc** closes the chat. Each speaks with your real numbers (gold, pearls, bag, next outfit) and opens their camp tab. They turn to face you, make the odd remark, and show a gold **!** when they have something for you.
+
 ## Quests
 
-A guided chain of 14 quests (top left) walks new players through the game in order: leave the harbor, first hunt, buy an upgrade, use a skill, equip gear, hatch a pet, then Whisper Woods, the Coral Titan, Ember Ridge and Starfall Coast. Each pays gold or pearls. **Go** walks you to the quest spot (and turns on Auto hunt for hunting quests); the minimap shows a gold star, or an arrow when the spot is off the map. After the chain, a repeatable monster hunt pays more as you level.
+A guided chain of 15 quests (top left), handed out by Elder Mira, walks new players through the game in order: meet the Elder, leave the harbor, first hunt, buy an upgrade, use a skill, equip gear, hatch a pet, then Whisper Woods, the Coral Titan, Ember Ridge and Starfall Coast. Each pays gold or pearls. **Go** walks you to the quest spot (and turns on Auto hunt for hunting quests); the minimap shows a gold star, or an arrow when the spot is off the map. After the chain, a repeatable monster hunt pays more as you level.
 
 ## Controls
 
