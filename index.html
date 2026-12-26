@@ -556,22 +556,83 @@ function vfxShot(p,tx,ty,up){const gz=groundY(tx,ty)+up,dx=tx-p.x,dy=gz-p.y,dz=t
   const sp=new THREE.Mesh(new THREE.SphereGeometry(.32,12,8),glowMat("#FFF6D0",3));sp.position.set(tx,gz,ty);
   trackFx([tr,fl,sp],.3,k=>{tr.material.uniforms.uA.value=k<.3?1:(1-(k-.3)/.7);fl.scale.setScalar(k<.2?1+k*4:Math.max(.01,(1-k)*1.6));fl.material.uniforms.uA.value=1-k;
     sp.scale.setScalar(k<.25?k*4:Math.max(.01,(1-k)*1.3));sp.material.uniforms.uA.value=k>.1?1-k:0;});}
-/* while shooting, blend the rifle from its carry grip to pointing straight at the target; the kick slides it back along the barrel */
-function aimWeapon(c,dt){if(!c||!c.wc||!c.wcBaseQ||c.cls!=="ember")return;
-  const now=performance.now(),shooting=(me.sk&&me.sk.kind==="volley")||now-(me.atkAt||0)<720;
-  c.aimW=lerp(c.aimW||0,shooting&&me.dead<=0?1:0,1-Math.exp(-dt*16));c.recoil=Math.max(0,(c.recoil||0)-dt*7);
-  c.wc.quaternion.copy(c.wcBaseQ);c.wc.position.copy(c.wcBaseP);
-  if(c.aimW>.01){let tx,ty,up;const a=me.aimAt;
+/* ===== Gunner marksman hold =====
+   While shooting, the rifle is shouldered: butt in the right shoulder pocket, barrel laid on the line to the target.
+   Both hands are put on it with two-bone arm IK (right hand on the pistol grip with the elbow out, left hand under the fore-end with the elbow below),
+   and the fingers wrap the wood. Out of combat it rides in the right hand. It lives under the hero's root so it can sit exactly where it should. */
+const V3=()=>new THREE.Vector3();
+/* turn a bone in world space so that direction `from` becomes direction `to` */
+function boneTurn(bone,from,to){if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;const q=new THREE.Quaternion().setFromUnitVectors(from.clone().normalize(),to.clone().normalize()),
+  wq=bone.getWorldQuaternion(new THREE.Quaternion()),pq=bone.parent.getWorldQuaternion(new THREE.Quaternion());bone.quaternion.copy(pq.invert().multiply(q.multiply(wq)));bone.updateWorldMatrix(false,true);}
+/* two-bone IK: bend shoulder and elbow so the wrist reaches T, with the elbow pointing toward `pole` */
+function armIK(up,lo,hand,T,pole){up.updateWorldMatrix(true,true);const S=up.getWorldPosition(V3()),E=lo.getWorldPosition(V3()),H=hand.getWorldPosition(V3());
+  const a=S.distanceTo(E),b=E.distanceTo(H);let d=S.distanceTo(T);d=Math.min(Math.max(d,Math.abs(a-b)+1e-3),a+b-1e-3);
+  const dir=T.clone().sub(S).normalize(),x=(a*a-b*b+d*d)/(2*d),h=Math.sqrt(Math.max(0,a*a-x*x));
+  const pl=pole.clone().sub(S);pl.sub(dir.clone().multiplyScalar(pl.dot(dir)));if(pl.lengthSq()<1e-8)pl.set(0,-1,0);pl.normalize();
+  boneTurn(up,E.clone().sub(S),S.clone().addScaledVector(dir,x).addScaledVector(pl,h).sub(S));
+  const E3=lo.getWorldPosition(V3()),H3=hand.getWorldPosition(V3());boneTurn(lo,H3.sub(E3),T.clone().sub(E3));}
+/* point a hand's fingers (wrist to middle knuckle) along `want` */
+function fingerTurn(hand,mid,want){const h=hand.getWorldPosition(V3()),m=mid.getWorldPosition(V3());boneTurn(hand,m.sub(h),want);}
+/* a gunner standing and shooting at a target in range keeps the rifle shouldered between shots */
+function gunnerEngaged(){const t=me.target;return S.cls==="ember"&&me.dead<=0&&!me.moving&&t&&!t.dead&&Math.hypot(t.x-me.x,t.y-me.y)<=stats().range+.6;}
+/* turn a bone so its world orientation becomes Q, by weight w */
+function boneSet(bone,Q,w){const pq=bone.parent.getWorldQuaternion(new THREE.Quaternion());bone.quaternion.slerp(pq.invert().multiply(Q),w);bone.updateWorldMatrix(false,true);}
+/* how each weapon sits in the closed fist: the sword tips forward a little, the dagger is reversed, a staff is gripped well up its length so its foot reaches the ground */
+function seatWeapon(cls,wc){if(cls==="knight")wc.rotation.set(0,0,-.35);else if(cls==="assassin")wc.rotation.set(0,0,Math.PI);else if(cls==="tide"||cls==="wizard")wc.position.set(0,-.72,0);}
+/* Where the weapon is held, per job and state. off: grip measured from the right shoulder [right, up, forward]; dir: where the blade, staff head or barrel points.
+   arm: 1 = the arm is bent to reach the hold, 0 = the arm follows its animation (swings and casts); turn: 1 = the wrist is turned to keep dir */
+function holdPlan(c){const st=c.cur,run=st==="sprint",rest=run||st==="idle"||st==="holding-both"||st==="flinch",sw=run?Math.sin(c.ph||0)*.07:0,k=c.skP||0;
+  if(c.cls==="ember"){const two=!(st==="sk-throw"||st==="sk-heal"||st==="die");return{arm:two?1:0,left:st==="die"?0:1,off:run?[.02,-.3,.2]:[.0,-.24,.2],dir:c.portrait?[-.9,-.38,.2]:run?[-.72,.5,.46]:[-.3,-.52,.8]};}
+  if(st==="die")return{arm:0,turn:0,off:[.1,-.4,.3],dir:[0,1,.2]};
+  /* strikes: the blade cocks back, then follows through forward and down into the enemy */
+  if(st==="attack-melee-right"){const f=ease((c.st/.38-.32)/.33),mix=(a,b)=>a.map((v,i)=>lerp(v,b[i],f));
+    return{arm:0,turn:1,fast:1,off:[.12,-.38,.3],dir:c.cls==="assassin"?mix([.1,.2,.97],[-.45,-.8,.4]):mix([.2,.85,-.5],[-.3,-.4,.87])};}
+  if(st==="sk-slam"&&k>.56)return{arm:0,turn:1,fast:1,off:[.12,-.38,.3],dir:[0,-.3,.95]};
+  if(c.cls==="knight")return{arm:rest?1:0,turn:rest?1:0,off:run?[.14,-.34,.16+sw]:[.12,-.38,.3],dir:run?[.12,.86,.42]:[.05,.8,.6]};
+  if(c.cls==="assassin")return{arm:rest?1:0,turn:rest?1:0,off:run?[.13,-.3,.16+sw]:[.02,-.26,.34],dir:run?[.1,-.7,-.7]:[-.25,-.95,.1]};
+  /* staffs: planted beside the hero, carried at the side on the run, and kept upright through every cast; thrust forward as the meteors or judgment are called */
+  const thrust=(st==="sk-meteor"&&k>.55&&k<.9)||(st==="sk-judgment"&&k>.45&&k<.85);
+  return{arm:rest?1:0,turn:1,plant:rest&&!run,off:run?[.2,-.36,.2+sw]:[.19,-.42,.3],dir:run?[.06,.78,.62]:thrust?[.12,.6,.79]:rest?[.05,1,.03]:[.14,1,.12]};}
+/* put the weapon where a trained fighter would hold it: bend the arm to the grip and close the fist around it */
+function holdWeapon(c,dt,mine){if(!c||!c.vrm||!c.wc||!c.gripAd||!c.wcBaseQ)return;const H=c.vrm.humanoid,B=n=>H.getRawBoneNode(n),rUp=B("rightUpperArm"),rLo=B("rightLowerArm"),rHa=B("rightHand");if(!rUp||!rLo||!rHa)return;
+  c.root.updateWorldMatrix(true,true);const p=holdPlan(c),e=1-Math.exp(-dt*(p.fast?32:14));
+  /* the hold glides from one stance to the next */
+  if(!c.hold)c.hold={arm:p.arm,turn:p.turn||0,left:p.left||0,off:p.off.slice(),dir:p.dir.slice()};const h=c.hold;for(const n of ["arm","turn","left"])h[n]=lerp(h[n],p[n]||0,e);for(let i=0;i<3;i++){h.off[i]=lerp(h.off[i],p.off[i],e);h.dir[i]=lerp(h.dir[i],p.dir[i],e);}
+  const rq=c.root.getWorldQuaternion(new THREE.Quaternion()),fw=new THREE.Vector3(0,0,1).applyQuaternion(rq),rt=new THREE.Vector3(-1,0,0).applyQuaternion(rq),world=a=>V3().addScaledVector(rt,a[0]).addScaledVector(fw,a[2]).setY(a[1]);
+  const sh=rUp.getWorldPosition(V3()),grip=sh.clone().add(world(h.off)),dir=world(h.dir).normalize();
+  if(c.cls==="ember")return holdRifle(c,dt,mine,h,sh,grip,dir,rt,fw,B);
+  if(h.turn<.01)return;
+  if(p.plant)grip.y=lerp(grip.y,c.root.getWorldPosition(V3()).y-(c.jumpY||0)+1.05,h.arm);
+  const pole=sh.clone().addScaledVector(rt,.3).addScaledVector(fw,-.35);pole.y-=.5;
+  const inFist=c.gripAd.quaternion.clone().multiply(c.wcBaseQ),flip=c.cls==="assassin"?-1:1;
+  for(let it=0;it<2;it++){
+    /* the fingers wrap across the weapon in line with the forearm */
+    const f=rHa.getWorldPosition(V3()).sub(rLo.getWorldPosition(V3())),x=f.addScaledVector(dir,-f.dot(dir)).multiplyScalar(flip);if(x.lengthSq()<1e-6)x.copy(fw);x.normalize();
+    const Q=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,dir,V3().crossVectors(x,dir))).multiply(inFist.clone().invert());
+    boneSet(rHa,Q,it?1-(1-h.turn)*.5:h.turn);
+    if(h.arm>.01){const wr=rHa.getWorldPosition(V3()),fist=c.gripAd.getWorldPosition(V3()).sub(wr);armIK(rUp,rLo,rHa,wr.lerp(grip.clone().sub(fist),h.arm),pole);boneSet(rHa,Q,h.turn);}}}
+/* the Gunner's rifle: two-handed low ready at rest, across the chest on the run, shouldered on the line to the target while shooting */
+function holdRifle(c,dt,mine,h,sh,grip,dir,rt,fw,B){const now=performance.now(),up3=new THREE.Vector3(0,1,0);
+  const shooting=c.cur==="holding-both-shoot"||c.cur==="sk-volley";c.aimW=lerp(c.aimW||0,shooting?1:0,1-Math.exp(-dt*12));c.recoil=Math.max(0,(c.recoil||0)-dt*7);const w=c.aimW;
+  if(c.wc.parent!==c.root)c.root.add(c.wc);
+  const rUp=B("rightUpperArm"),rLo=B("rightLowerArm"),rHa=B("rightHand"),lUp=B("leftUpperArm"),lLo=B("leftLowerArm"),lHa=B("leftHand"),chest=B("upperChest")||B("chest");if(!lUp||!lLo||!lHa||!chest)return;
+  const frame=d=>{const z=V3().crossVectors(d,up3).normalize(),y=V3().crossVectors(z,d).normalize();return{y,q:new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(d,y,z))};};
+  /* knocked down: it stays in the right hand */
+  const pos=V3(),q=new THREE.Quaternion();new THREE.Matrix4().compose(c.wcBaseP,c.wcBaseQ,new THREE.Vector3(1,1,1)).premultiply(c.gripAd.matrixWorld).decompose(pos,q,V3());
+  pos.lerp(grip,h.left);q.slerp(frame(dir).q,h.left);
+  if(w>.01){let tx,ty,up;const a=me.aimAt,x0=c.root.position.x,z0=c.root.position.z;
     /* follow the live target (it gets knocked back by each shot); the boss and other shots use where the last shot went */
-    if(me.target&&!me.target.dead){tx=me.target.x;ty=me.target.y;up=.55;}
-    else if(a&&now-a.t<900){tx=a.x;ty=a.y;up=a.up;}
-    else{tx=me.x+Math.sin(me.face||0)*6;ty=me.y+Math.cos(me.face||0)*6;up=1.2;}
-    /* turn the target direction into the hand's own frame with the full inverse matrix (exact even though the model is scaled unevenly), then lay the barrel along it */
-    const par=c.wc.parent;par.updateWorldMatrix(true,false);c.wc.getWorldPosition(_ap);_ad.set(tx,groundY(tx,ty)+up,ty).sub(_ap);
-    if(_ad.lengthSq()>1e-4){_am.copy(par.matrixWorld).invert();_ad.transformDirection(_am);_ay.copy(UPW).transformDirection(_am);
-      _az.crossVectors(_ad,_ay);if(_az.lengthSq()<1e-6)_az.set(0,0,1);_az.normalize();_ay.crossVectors(_az,_ad).normalize();
-      _wq.setFromRotationMatrix(_am.makeBasis(_ad,_ay,_az));c.wc.quaternion.slerp(_wq,c.aimW);}}
-  if(c.recoil>0)c.wc.translateX(-.08*c.recoil*c.recoil);}
+    if(mine&&me.target&&!me.target.dead){tx=me.target.x;ty=me.target.y;up=.55;}else if(mine&&a&&now-a.t<900){tx=a.x;ty=a.y;up=a.up;}else{tx=x0+fw.x*6;ty=z0+fw.z*6;up=1.2;}
+    /* butt in the shoulder pocket: the pistol grip is 0.25 ahead of it; the kick slides the rifle back along the barrel */
+    const pocket=sh.clone().lerp(chest.getWorldPosition(V3()),.42);pocket.y+=.03;const d=V3().set(tx,groundY(tx,ty)+up,ty).sub(pocket).normalize(),F=frame(d);
+    pos.lerp(pocket.addScaledVector(d,.25-.07*c.recoil*c.recoil).addScaledVector(F.y,-.03),w);q.slerp(F.q,w);}
+  const on=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(q).add(pos),side=new THREE.Vector3(0,0,1).applyQuaternion(q),rm=B("rightMiddleProximal"),lm=B("leftMiddleProximal");
+  /* right hand on the pistol grip with the elbow out, left hand under the fore-end with the elbow below */
+  if(h.arm>.01){const pole=sh.clone().addScaledVector(rt,.5).addScaledVector(fw,-.2);pole.y-=lerp(.5,.15,w);armIK(rUp,rLo,rHa,rHa.getWorldPosition(V3()).lerp(on(-.04,-.07,0),h.arm),pole);
+    if(rm&&h.arm>.5)fingerTurn(rHa,rm,new THREE.Vector3(0,-.5,0).applyQuaternion(q).addScaledVector(side,-.8));}
+  if(h.left>.01){const pole=lUp.getWorldPosition(V3()).addScaledVector(rt,-.12);pole.y-=.6;armIK(lUp,lLo,lHa,lHa.getWorldPosition(V3()).lerp(on(.3,-.05,-.03),h.left),pole);
+    if(lm&&h.left>.5)fingerTurn(lHa,lm,new THREE.Vector3(.3,.6,0).applyQuaternion(q).addScaledVector(side,.6));}
+  c.wc.position.copy(c.root.worldToLocal(pos));c.wc.quaternion.copy(c.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));}
 /* ===== skill moves: me.sk drives the hero's pose, any leap or dash across the ground, and the moment the blow lands ===== */
 const SKM={slam:{dur:.85,hit:.62,jump:1.7,move:[.14,.62]},spin:{dur:.7,hit:.35},volley:{dur:.95,hit:1},throw:{dur:.6,hit:.38},blink:{dur:.6,hit:.58,jump:.7,move:[.18,.3],j0:.3},
   flurry:{dur:.7,hit:.42,jump:.45},meteor:{dur:1,hit:.6,jump:.35},nova:{dur:.65,hit:.5,jump:.45},holy:{dur:.9,hit:.45,jump:.6},judgment:{dur:.8,hit:.55},heal:{dur:.6,hit:.35,jump:.15}};
@@ -1002,7 +1063,7 @@ function weaponAura(g,cls,rar){if(!rar||rar==="common")return;const R=IRAR[rar],
   for(let i=1;i<=n;i++){const f=i/(n+1),m=new THREE.Mesh(SPH,gm(R.glow,.3));m.scale.setScalar(.055*big);if(gun)m.position.set(f*len,.08,0);else m.position.set(0,.05+f*len,0);g.add(m);}
   const tip=new THREE.Mesh(SPH,gm(R.col,.5));tip.scale.setScalar(.08*big);if(gun)tip.position.set(len,.08,0);else tip.position.set(0,len,0);g.add(tip);}
 /* swap the weapon in the hand when its rarity changes */
-function setWeaponTier(c,r){if(!c.gripAd||!c.wc||c.wr===r)return;c.wr=r;c.gripAd.remove(c.wc);const wc=makeWeapon(c.cls,r);if(c.cls==="assassin")wc.rotation.set(0,0,Math.PI);else if(c.cls==="tide"||c.cls==="wizard")wc.rotation.set(0,0,1.25);c.gripAd.add(wc);c.wc=wc;c.wcBaseQ=wc.quaternion.clone();c.wcBaseP=wc.position.clone();}
+function setWeaponTier(c,r){if(!c.gripAd||!c.wc||c.wr===r)return;c.wr=r;if(c.wc.parent)c.wc.parent.remove(c.wc);const wc=makeWeapon(c.cls,r);seatWeapon(c.cls,wc);c.gripAd.add(wc);c.wc=wc;c.wcBaseQ=wc.quaternion.clone();c.wcBaseP=wc.position.clone();}
 function makeChar(clsKey,outfitId,g){g=g==='m'?'m':'f';const L=HERO_LOOK[g==='m'?clsKey+'_m':clsKey]||HERO_LOOK[clsKey]||HERO_LOOK.knight,root=new THREE.Group(),body=new THREE.Group();root.add(body);
   const cloth=[],sway=[],R=.2,O=L.outfit,BOW="#FF5D7A";
   /* legs (pivot at the hip) */
@@ -1174,10 +1235,7 @@ function attachVrmTo(c,v,styled){
     else ad.quaternion.copy(qH.clone().invert().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,-Math.PI/2))));
     ad.scale.set(1/holder.scale.x,1/holder.scale.y,1/holder.scale.z);c.gripAd=ad;
     /* the bow's belly faces the archer: its arc bulges away along the arm */
-    /* the assassin holds the dagger reverse grip, blade down along the forearm */
-    const wc=makeWeapon(c.cls);if(c.cls==="assassin")wc.rotation.set(0,0,Math.PI);
-    /* a mage stands the staff mostly upright beside the body instead of pointing it forward like a spear */
-    else if(c.cls==="tide"||c.cls==="wizard")wc.rotation.set(0,0,1.25);ad.add(wc);c.wc=wc;c.wr="common";c.wcBaseQ=wc.quaternion.clone();c.wcBaseP=wc.position.clone();hand.add(ad);}
+    const wc=makeWeapon(c.cls);seatWeapon(c.cls,wc);ad.add(wc);c.wc=wc;c.wr="common";c.wcBaseQ=wc.quaternion.clone();c.wcBaseP=wc.position.clone();hand.add(ad);}
   const head=v.humanoid.getRawBoneNode("head");if(head){const q=new THREE.Quaternion();head.getWorldQuaternion(q);const ad=new THREE.Group();ad.quaternion.copy(q.invert());ad.scale.setScalar(1/k);ad.position.y=.06/k;ad.add(c.hatG);c.hatG.position.set(0,0,0);c.hatG.scale.setScalar(.5);head.add(ad);}
   {const H2=v.humanoid,la=H2.getNormalizedBoneNode("leftUpperArm"),rs=H2.getRawBoneNode("leftUpperArm"),rh=H2.getRawBoneNode("leftHand");let sg=1;
     if(la&&rs&&rh){la.rotation.set(0,0,-1.2);v.update(0);v.scene.updateMatrixWorld(true);const a=new THREE.Vector3(),b=new THREE.Vector3();rs.getWorldPosition(a);rh.getWorldPosition(b);if(b.y>a.y)sg=-1;la.rotation.set(0,0,0);v.update(0);}
@@ -1257,7 +1315,7 @@ function animVrm(c,dt){c.st+=dt;c.t+=dt;const s=c.st,T=c.t,st=c.cur,v=c.vrm,Hm=v
     P.leftLowerArm=[0,-el,0];P.rightLowerArm=[0,el,0];P.neck=[-.04*run,.05*sp,0];P.head=[-.03,.05*sp,0];
     bob=(.02+.035*run)*Math.abs(cp);rate=16;}
   else if(st==="attack-melee-right"){const k=clamp01(s/.38),w=ease(k/.32),f=ease((k-.32)/.33);
-    P.rightUpperArm=[lerp(lerp(.05,-2.5,w),.75,f),lerp(0,-.3,w),lerp(lerp(1.2,.9,w),1.05,f)];P.rightLowerArm=[0,lerp(lerp(.3,1.2,w),.15,f),0];
+    P.rightUpperArm=[lerp(lerp(.05,-2.5,w),-.55,f),lerp(0,-.3,w),lerp(lerp(1.2,.9,w),1.05,f)];P.rightLowerArm=[0,lerp(lerp(.3,1.2,w),.15,f),0];
     P.leftUpperArm=[lerp(.05,.35,w),0,-1.15];P.leftLowerArm=[0,-.6,0];
     P.chest=[lerp(0,-.08,w)+.12*f,lerp(lerp(0,.45,w),-.5,f),0];P.spine=[.05+.12*f,lerp(lerp(0,.25,w),-.3,f),0];P.hips=[0,lerp(lerp(0,.2,w),-.25,f),0];
     P.leftUpperLeg=[lerp(0,-.45,f),0,.05];P.rightUpperLeg=[lerp(0,.3,f),0,-.05];P.leftLowerLeg=[lerp(.1,.45,f),0,0];P.rightLowerLeg=[lerp(.1,.25,f),0,0];
@@ -1268,9 +1326,10 @@ function animVrm(c,dt){c.st+=dt;c.t+=dt;const s=c.st,T=c.t,st=c.cur,v=c.vrm,Hm=v
     P.spine=[-.08*u,0,0];P.chest=[-.06*u,0,0];P.head=[-.15*u,0,0];P.leftUpperLeg=[-.15*u,0,.08];P.rightUpperLeg=[.12*u,0,-.08];P.leftLowerLeg=[.25*u,0,0];P.rightLowerLeg=[.2*u,0,0];
     bob=.03*u;mood="f";rate=20;}
   else if(st==="holding-both-shoot"||(c.cls==="ember"&&st==="holding-both")){const aim=st==="holding-both-shoot"?1:.35;
-    P.chest=[0,-.55*aim,0];P.spine=[.04,-.25*aim,0];P.head=[0,.75*aim,0];P.neck=[0,.1*aim,0];
+    /* marksman stance: body bladed a little to the right, head turned back to the target and tilted down onto the stock (cheek weld) */
+    P.chest=[.04*aim,-.3*aim,0];P.spine=[.1*aim,-.22*aim,0];P.head=[.28*aim,.45*aim,-.2*aim];P.neck=[.06*aim,.08*aim,0];
     P.leftUpperArm=[-1.5*aim,.15*aim,-1.2+.1*aim];P.leftLowerArm=[0,-.1,0];P.rightUpperArm=[-1.4*aim,-.1*aim,1.2-.15*aim];P.rightLowerArm=[0,1.9*aim+.28*(1-aim),0];
-    P.leftUpperLeg=[-.12,0,.12*aim];P.rightUpperLeg=[.1,0,-.1*aim];P.leftLowerLeg=[.15,0,0];P.rightLowerLeg=[.1,0,0];mood=aim>.5?"f":"n";rate=18;}
+    P.leftUpperLeg=[-.28*aim,0,.12*aim];P.rightUpperLeg=[.2*aim,0,-.12*aim];P.leftLowerLeg=[.12+.14*aim,0,0];P.rightLowerLeg=[.1+.08*aim,0,0];P.leftFoot=[.12*aim,0,0];mood=aim>.5?"f":"n";rate=18;}
   else{ /* idle: weight on one leg, breathing, looking around */
     const hy=.22*Math.sin(T*.37)+.08*Math.sin(T*1.1);P.hips=[0,.06*shift,.04*shift];P.spine=[.04+.03*breath,0,-.03*shift];P.chest=[.03*breath,0,0];
     P.leftUpperLeg=[.03,0,.04-.04*shift];P.rightUpperLeg=[-.05,0,-.04-.04*shift];
@@ -1279,8 +1338,8 @@ function animVrm(c,dt){c.st+=dt;c.t+=dt;const s=c.st,T=c.t,st=c.cur,v=c.vrm,Hm=v
     P.neck=[.02,hy*.45,0];P.head=[.05*Math.sin(T*.6),hy*.7,.04*Math.sin(T*.31)];swayX=.02*shift;}
   /* relaxed curled fingers (bone lookups are cached per character) */
   const bn=c.bn||(c.bn={}),node=b=>bn[b]!==undefined?bn[b]:(bn[b]=Hm.getNormalizedBoneNode(b)||null);
-  const curl=st==="attack-melee-right"||st==="holding-both-shoot"||(st&&st.indexOf("sk-")===0)?.9:.45;
-  for(const side of ["left","right"]){const sd=side==="left"?-1:1;for(const f of VFINGERS){const n=node(side+f);if(n)n.rotation.set(0,0,sd*curl*sg*(f.endsWith("Proximal")?.8:1));}}
+  const curl=st==="attack-melee-right"||st==="holding-both-shoot"||(st&&st.indexOf("sk-")===0)?.9:.45,fist=c.wc&&st!=="die";
+  for(const side of ["left","right"]){const sd=side==="left"?-1:1;for(const f of VFINGERS){const n=node(side+f);if(n)n.rotation.set(0,0,sd*(fist&&(side==="right"||c.cls==="ember")?1.05:curl)*sg*(f.endsWith("Proximal")?.8:1));}}
   /* blend every joint toward its target; the first frame snaps straight to the pose so a new model never flashes a T-pose */
   const k=c.pose?1-Math.exp(-dt*rate):1;c.pose=c.pose||{};
   /* whole-body lean: forward when running or speeding up, sideways into turns */
@@ -1722,18 +1781,18 @@ function sync3d(dt){
     if(S.cls){if(!meChar||meChar.cls!==S.cls||meChar.g!==gender()||meChar.lookKey!==lookKeyOf(lookOf())){if(meChar)scene.remove(meChar.root);meChar=makeChar(S.cls,S.outfit,gender());meChar.look=lookOf();meChar.lookKey=lookKeyOf(meChar.look);meChar.ring.visible=true;meChar.ring.scale.setScalar(2.15);meChar.ring.material.color.set("#FFF6C4");meChar.ring.material.opacity=1;attachVrm(meChar);
       const sh=shadowBlob();sh.scale.setScalar(1.45);sh.position.y=.03;meChar.root.add(sh);meChar.shBlob=sh;}
     setHat(meChar,S.outfit);meChar.root.visible=me.dead<=0||me.dead>2.2;
-    const atk=performance.now()-(me.atkAt||0)<720,mv=moveSpeed(meChar,me.x,me.y,dt);
+    const atk=performance.now()-(me.atkAt||0)<720||gunnerEngaged(),mv=moveSpeed(meChar,me.x,me.y,dt);
     if(me.hurt>0)me.hurt-=dt;
     meChar.skP=me.sk?me.sk.t/me.sk.dur:0;meChar.jumpY=me.sk?skJump(me.sk.kind,meChar.skP):0;if(meChar.shBlob)meChar.shBlob.position.y=.03-meChar.jumpY;
     play(meChar,me.dead>0?"die":me.sk?"sk-"+me.sk.kind:atk?(S.cls==="ember"?"holding-both-shoot":(S.cls==="tide"||S.cls==="wizard")?"interact-right":"attack-melee-right"):me.hurt>0?"flinch":(mv.moving||me.moving)?"sprint":(S.cls==="ember"?"holding-both":"idle"),me.dead>0||atk);
     setWeaponTier(meChar,(gearOf("weapon")||{}).r||"common");
     if(!meChar.onStep)meChar.onStep=()=>footDust(me.x,me.y,3);
-    placeChar(meChar,me.x,me.y,me.face||0,dt);aimWeapon(meChar,dt);}
+    placeChar(meChar,me.x,me.y,me.face||0,dt);holdWeapon(meChar,dt,true);}
   /* other players */
   const seen=new Set();peers.forEach(p=>{const pr=p.presence;seen.add(p.peer);let c=peerChars[p.peer];
     if(!c||c.cls!==(pr.cls||"knight")||c.g!==(pr.g==="m"?"m":"f")||c.lookKey!==lookKeyOf(pr.look)){if(c)scene.remove(c.root);c=peerChars[p.peer]=makeChar(CLASSES[pr.cls]?pr.cls:"knight",pr.outfit,pr.g==="m"?"m":"f");c.look=pr.look||{};c.lookKey=lookKeyOf(pr.look);attachVrm(c);}
     setHat(c,pr.outfit);setWeaponTier(c,pr.wr||"common");const lp=lerpPeer(p),mv=moveSpeed(c,lp.x,lp.y,dt),pa=pr.atk&&Date.now()-pr.atk<400,sd=pr.sk&&SKM[pr.sk.k],ps=sd?(Date.now()-pr.sk.at)/(sd.dur*1000):2;c.skP=ps;c.jumpY=ps<1?skJump(pr.sk.k,ps):0;
-    play(c,ps<1?"sk-"+pr.sk.k:pa?(pr.cls==="ember"?"holding-both-shoot":(pr.cls==="tide"||pr.cls==="wizard")?"interact-right":"attack-melee-right"):mv.moving?"sprint":"idle",false);placeChar(c,lp.x,lp.y,mv.moving&&!pa?mv.face:(+pr.face||0),dt);});
+    play(c,ps<1?"sk-"+pr.sk.k:pa?(pr.cls==="ember"?"holding-both-shoot":(pr.cls==="tide"||pr.cls==="wizard")?"interact-right":"attack-melee-right"):mv.moving?"sprint":"idle",false);placeChar(c,lp.x,lp.y,mv.moving&&!pa?mv.face:(+pr.face||0),dt);holdWeapon(c,dt,false);});
   for(const k in peerChars)if(!seen.has(k)){scene.remove(peerChars[k].root);delete peerChars[k];}
   /* monsters */
   const alive=new Set(mobs);mobs.forEach(m=>{let o=mobObjs.get(m);if(!o){o=makeMob3(m.kind);prepMob(o);mobObjs.set(m,o);}animMob(m,o,dt);});
@@ -1794,7 +1853,7 @@ function drawOverlay(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
 /* render a hero portrait to an image (hero pick, wardrobe) */
 const VSHOT={};
 async function buildVrmShots(onlyG){const lk=lookOf(),lkk=lookKeyOf(lk);for(const g of ["f","m"]){if(onlyG&&g!==onlyG)continue;const B=(g==="m"&&HERO_VRM_M)?HERO_VRM_M:HERO_VRM;if(!B)continue;for(const k0 of Object.keys(CLASSES)){const k=k0+(g==="m"?"_m":"");if(VSHOT[k]&&VSHOT[k].lk===lkk)continue;try{const v=await parseVrm(B);styleVrm(v,k0,lk);const sc=new THREE.Scene();sc.add(new THREE.HemisphereLight("#FFFFFF","#B8A894",.75));const dl=new THREE.DirectionalLight("#FFF1D6",.85);dl.position.set(2,3,4);sc.add(dl);
-    const prev=scene;scene=sc;const c=makeChar(k0,"plain",g);scene=prev;c.look=lk;c.realMale=g==="m"&&!!HERO_VRM_M;attachVrmTo(c,v,true);c.cur="idle";for(let i=0;i<20;i++)animVrm(c,.03);VSHOT[k]={c,sc,lk:lkk};}catch(e){}}}
+    const prev=scene;scene=sc;const c=makeChar(k0,"plain",g);scene=prev;c.look=lk;c.realMale=g==="m"&&!!HERO_VRM_M;attachVrmTo(c,v,true);c.cur="idle";for(let i=0;i<20;i++)animVrm(c,.03);c.portrait=true;holdWeapon(c,1,false);VSHOT[k]={c,sc,lk:lkk};}catch(e){}}}
   for(const key in SHOTS)delete SHOTS[key];if($("#pick")&&!$("#pick").hidden)pickClass();if(tab==="wardrobe")renderCamp();}
 function heroShot(cls,outfitId,S0,rot,g){g=g||gender();const Z=S0||256;let sc,c;const V=VSHOT[cls+(g==='m'?'_m':'')];if(V){sc=V.sc;c=V.c;c.hatId=null;setHat(c,outfitId);}else{sc=new THREE.Scene();sc.add(new THREE.HemisphereLight("#FFFFFF","#B8A894",.75));const dl=new THREE.DirectionalLight("#FFF1D6",.85);dl.position.set(2,3,4);sc.add(dl);
   const prev=scene;scene=sc;c=makeChar(cls,outfitId,g);scene=prev;c.cur="idle";animHero(c,.01);}c.root.rotation.y=rot==null?-.35:rot;
