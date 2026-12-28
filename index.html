@@ -850,7 +850,7 @@ async function init3d(onProgress){
   const TOWN=["windmill","watermill","wall","wall-door","wall-window-shutters","wall-wood","wall-wood-door","wall-wood-window-glass","roof-high-point","hedge-large","lantern","planks","chimney","fence"];
   const jobs=[];let done=0;const total=Object.keys(WEAPON_FILES).length+Object.values(PROP_FILES).flat().length+TOWN.length;
   const tick=()=>{done++;onProgress&&onProgress(done/total);};
-  for(const k in WEAPON_FILES)jobs.push(loadGLB(WEAPON_FILES[k]).then(g=>{weaponTpl[k]=g.scene;toonify(g.scene);tick();}));
+  for(const k in WEAPON_FILES)jobs.push(loadGLB(WEAPON_FILES[k]).then(g=>{weaponTpl[k]=g.scene;toonify(g.scene);tick();}).catch(()=>tick()));
   for(const name of Object.values(PROP_FILES).flat())jobs.push(loadGLB(`assets/n/${name}.json`).then(g=>{propTpl[name]=g.scene;tick();}).catch(()=>tick()));
   for(const name of TOWN)jobs.push(loadGLB(`assets/t/${name}.glb`).then(g=>{g.scene.traverse(o=>{if(o.isMesh){o.material=Array.isArray(o.material)?o.material.map(toonMat):toonMat(o.material);o.castShadow=true;o.receiveShadow=true;}});townTpl[name]=g.scene;tick();}).catch(()=>tick()));
   await Promise.all(jobs);
